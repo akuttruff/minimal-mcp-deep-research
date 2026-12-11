@@ -3,39 +3,25 @@ import assert from "node:assert/strict";
 import {
   getCurrentDatetime, stripHtml, truncate, wrapAsData, fetchPage, webSearch, deepResearch, instantAnswer, wikipediaSearch,
   resolver, isPrivateAddress, checkPublicUrl, detectBlockedPage, queryTerms, selectPassages, interleave,
-  BLOCKED_TEXT, NO_SOURCE_TEXT, SEARCH_PACING, isBotCheck, resetSearchState, searchConfig, parseRobots, robotsAllows, resetRobots,
+  BLOCKED_TEXT, NO_SOURCE_TEXT, SEARCH_PACING, resetSearchState, searchConfig, parseRobots, robotsAllows, resetRobots,
 } from "./utils.js";
 import { DUCKDUCKGO_INSTANT_URL, MAX_CONTENT_LENGTH, MAX_RESEARCH_LENGTH, RESEARCH_FETCH_COUNT, RESEARCH_FETCH_COUNT_MAX, SEARCH_RESULTS_LIMIT } from "./constants.js";
 
-// Each test starts with no cache, no pause, no pacing between searches, and DuckDuckGo as the only source.
+// Each test starts with no cache, no pause, no pacing between searches, and Brave as the only source.
 const PACING = { ...SEARCH_PACING };
 beforeEach(() => {
   resetSearchState();
   resetRobots();
-  searchConfig.braveKey = "";
-  searchConfig.searxngUrl = "";
+  searchConfig.braveKey = "test-key";
   searchConfig.tavilyKey = "";
-  searchConfig.duckduckgoHtml = true;
   SEARCH_PACING.gapMs = 0;
   SEARCH_PACING.cooldownMs = PACING.cooldownMs;
   SEARCH_PACING.cacheMs = PACING.cacheMs;
 });
 
-/** The page DuckDuckGo sends instead of results when it suspects a bot. */
-const BOT_CHECK_HTML =
-  '<div class="anomaly-modal__mask"><div class="anomaly-modal__modal">Unfortunately, bots use DuckDuckGo too. ' +
-  'Please complete the following challenge</div><form id="challenge-form"></form></div>';
-
-// Builds minimal DuckDuckGo HTML containing the patterns webSearch parses
-const makeDDGHtml = (results: { url: string; title: string; snippet: string }[]) =>
-  results
-    .map(
-      ({ url, title, snippet }) =>
-        `<a class="result__a" href="/l/?uddg=${encodeURIComponent(url)}">${title}</a>
-        filler
-        <a class="result__snippet">${snippet}</a>`
-    )
-    .join("\n");
+/** A Brave Search API answer with these results. */
+const makeBraveJson = (results: { url: string; title: string; snippet: string }[]) =>
+  JSON.stringify({ web: { results: results.map(({ url, title, snippet }) => ({ url, title, description: snippet })) } });
 
 // Page fetches check DNS first; answer with a public address so tests stay offline.
 const stubPublicDns = () => mock.method(resolver, "lookup", async () => ["93.184.216.34"]);
@@ -347,7 +333,7 @@ describe("webSearch", () => {
   it("returns matching text and urls on a successful response", async () => {
     mock.method(globalThis, "fetch", async () =>
       new Response(
-        makeDDGHtml([{ url: "https://example.com", title: "Example", snippet: "An example site." }]),
+        makeBraveJson([{ url: "https://example.com", title: "Example", snippet: "An example site." }]),
         { status: 200, headers: { "content-type": "text/html" } }
       )
     );
@@ -366,11 +352,11 @@ describe("webSearch", () => {
     assert.deepEqual(result.urls, []);
   });
 
-  it("returns no results when the response HTML has no matching patterns", async () => {
+  it("returns no results when Brave found none", async () => {
     mock.method(globalThis, "fetch", async () =>
-      new Response("<html><body>nothing here</body></html>", {
+      new Response('{"web":{"results":[]}}', {
         status: 200,
-        headers: { "content-type": "text/html" },
+        headers: { "content-type": "application/json" },
       })
     );
     const result = await webSearch("test");
@@ -385,7 +371,7 @@ describe("webSearch", () => {
       snippet: `Snippet ${i}`,
     }));
     mock.method(globalThis, "fetch", async () =>
-      new Response(makeDDGHtml(many), {
+      new Response(makeBraveJson(many), {
         status: 200,
         headers: { "content-type": "text/html" },
       })
@@ -397,7 +383,7 @@ describe("webSearch", () => {
   it("deduplicates URLs from search results", async () => {
     mock.method(globalThis, "fetch", async () =>
       new Response(
-        makeDDGHtml([
+        makeBraveJson([
           { url: "https://example.com/same", title: "First", snippet: "S1" },
           { url: "https://example.com/same", title: "Duplicate", snippet: "S2" },
           { url: "https://example.com/different", title: "Other", snippet: "S3" },
@@ -453,7 +439,7 @@ describe("deepResearch", () => {
 
   const makeSearchResponse = (count: number, prefix = "") =>
     new Response(
-      makeDDGHtml(
+      makeBraveJson(
         Array.from({ length: count }, (_, i) => ({
           url: `https://example.com/${prefix}${i + 1}`,
           title: `${prefix}Title ${i + 1}`,
@@ -478,7 +464,7 @@ describe("deepResearch", () => {
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) {
         return makeInstantResponse(instantAbstract);
       }
-      if (url.includes("html.duckduckgo.com")) {
+      if (url.includes("api.search.brave.com")) {
         searchesDone++;
         return makeSearchResponse(searchCount, searchPrefix);
       }
@@ -518,7 +504,7 @@ describe("deepResearch", () => {
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
-      if (url.includes("html.duckduckgo.com")) return makeSearchResponse(RESEARCH_FETCH_COUNT + 2);
+      if (url.includes("api.search.brave.com")) return makeSearchResponse(RESEARCH_FETCH_COUNT + 2);
       pageFetches++;
       return makePageResponse(url);
     });
@@ -537,7 +523,7 @@ describe("deepResearch", () => {
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
-      if (url.includes("html.duckduckgo.com")) {
+      if (url.includes("api.search.brave.com")) {
         searchCount++;
         return makeSearchResponse(2, searchCount === 1 ? "a" : "b");
       }
@@ -553,7 +539,7 @@ describe("deepResearch", () => {
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
-      if (url.includes("html.duckduckgo.com")) return makeSearchResponse(3);
+      if (url.includes("api.search.brave.com")) return makeSearchResponse(3);
       pageFetches++;
       return makePageResponse(url);
     });
@@ -567,7 +553,7 @@ describe("deepResearch", () => {
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
-      if (url.includes("html.duckduckgo.com")) return makeSearchResponse(5);
+      if (url.includes("api.search.brave.com")) return makeSearchResponse(5);
       pageFetches++;
       return makePageResponse(url);
     });
@@ -580,7 +566,7 @@ describe("deepResearch", () => {
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
-      if (url.includes("html.duckduckgo.com")) return makeSearchResponse(RESEARCH_FETCH_COUNT_MAX + 5);
+      if (url.includes("api.search.brave.com")) return makeSearchResponse(RESEARCH_FETCH_COUNT_MAX + 5);
       pageFetches++;
       return makePageResponse(url);
     });
@@ -593,7 +579,7 @@ describe("deepResearch", () => {
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
-      if (url.includes("html.duckduckgo.com")) return makeSearchResponse(3);
+      if (url.includes("api.search.brave.com")) return makeSearchResponse(3);
       pageFetches++;
       return makePageResponse(url);
     });
@@ -606,7 +592,7 @@ describe("deepResearch", () => {
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
-      if (url.includes("html.duckduckgo.com")) return makeSearchResponse(RESEARCH_FETCH_COUNT_MAX);
+      if (url.includes("api.search.brave.com")) return makeSearchResponse(RESEARCH_FETCH_COUNT_MAX);
       return new Response(`<p>${largeContent}</p>`, {
         status: 200,
         headers: { "content-type": "text/html" },
@@ -624,7 +610,7 @@ describe("deepResearch", () => {
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
-      if (url.includes("html.duckduckgo.com")) return makeSearchResponse(3, `q${++searches}-`);
+      if (url.includes("api.search.brave.com")) return makeSearchResponse(3, `q${++searches}-`);
       fetched.push(url);
       return makePageResponse(url);
     });
@@ -638,7 +624,7 @@ describe("deepResearch", () => {
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
-      if (url.includes("html.duckduckgo.com")) return makeSearchResponse(5);
+      if (url.includes("api.search.brave.com")) return makeSearchResponse(5);
       if (url.endsWith("/1")) return new Response("<h1>Checking your browser...</h1>", { status: 200, headers: { "content-type": "text/html" } });
       if (url.endsWith("/2")) return new Response("<p>Hi</p>", { status: 200, headers: { "content-type": "text/html" } });
       return makePageResponse(url);
@@ -664,8 +650,8 @@ describe("deepResearch", () => {
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
-      if (url.includes("html.duckduckgo.com")) {
-        return new Response(makeDDGHtml([
+      if (url.includes("api.search.brave.com")) {
+        return new Response(makeBraveJson([
           { url: "https://evil.example/", title: "Evil", snippet: "s" },
           { url: "https://example.com/ok", title: "Ok", snippet: "s" },
         ]), { status: 200, headers: { "content-type": "text/html" } });
@@ -1083,23 +1069,17 @@ describe("interleave", () => {
   });
 });
 
-describe("DuckDuckGo's bot check", () => {
-  it("is recognised by its status or its page", () => {
-    assert.equal(isBotCheck(202, ""), true);
-    assert.equal(isBotCheck(200, BOT_CHECK_HTML), true);
-    assert.equal(isBotCheck(200, "<html>results</html>"), false);
-  });
-
+describe("a refusing search API", () => {
   it("is reported as a blocked search, not as no results", async () => {
-    mock.method(globalThis, "fetch", async () => new Response(BOT_CHECK_HTML, { status: 202 }));
+    mock.method(globalThis, "fetch", async () => new Response("", { status: 429 }));
     const result = await webSearch("anything");
     assert.equal(result.blocked, true);
     assert.equal(result.text, BLOCKED_TEXT);
     assert.ok(!result.text.includes("No results found"));
   });
 
-  it("pauses searching once blocked, instead of asking again", async () => {
-    const calls = mock.method(globalThis, "fetch", async () => new Response(BOT_CHECK_HTML, { status: 202 }));
+  it("pauses searching once refused, instead of asking again", async () => {
+    const calls = mock.method(globalThis, "fetch", async () => new Response("", { status: 402 }));
     await webSearch("one");
     await webSearch("two");
     await webSearch("three");
@@ -1108,7 +1088,7 @@ describe("DuckDuckGo's bot check", () => {
 
   it("is said first and plainly in a research result", async () => {
     mock.method(globalThis, "fetch", async (url: string) =>
-      url.includes("html.duckduckgo.com") ? new Response(BOT_CHECK_HTML, { status: 202 }) : new Response("{}", { status: 200 })
+      url.includes("api.search.brave.com") ? new Response("", { status: 429 }) : new Response("{}", { status: 200 })
     );
     const result = await deepResearch(["first query", "second query"]);
     assert.ok(result.includes("## Search unavailable"));
@@ -1119,7 +1099,7 @@ describe("DuckDuckGo's bot check", () => {
 
 describe("search pacing and cache", () => {
   const page = (): Response =>
-    new Response('<a class="result__a" href="https://example.com/a">A</a><a class="result__snippet" href="#">a</a>', { status: 200 });
+    new Response(makeBraveJson([{ url: "https://example.com/a", title: "A", snippet: "a" }]), { status: 200 });
 
   it("answers a repeated query from the cache", async () => {
     const calls = mock.method(globalThis, "fetch", async () => page());
@@ -1149,34 +1129,22 @@ describe("search pacing and cache", () => {
 });
 
 describe("search sources", () => {
-  const SEARXNG = "http://127.0.0.1:8888";
   const json = (body: unknown, status = 200): Response =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
-  const ddgPage = (): Response =>
-    new Response(makeDDGHtml([{ url: "https://ddg.example/a", title: "From DDG", snippet: "ddg" }]), { status: 200 });
-
   beforeEach(() => {
     mock.restoreAll();
+    // These tests set the sources they use.
+    searchConfig.braveKey = "";
   });
 
-  it("asks SearXNG first, and reads its JSON results", async () => {
-    searchConfig.searxngUrl = SEARXNG + "/";
-    const urls: string[] = [];
-    mock.method(globalThis, "fetch", async (url: string) => {
-      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      urls.push(url);
-      return json({
-        results: [
-          { title: "<b>One</b>", url: "https://one.example/", content: "First   result." },
-          { title: "One again", url: "https://one.example/", content: "duplicate" },
-          { title: "Two", url: "https://two.example/", content: "x".repeat(1_000) },
-        ],
-        unresponsive_engines: [],
-      });
-    });
+  it("reads Brave's results: plain titles, short snippets, each URL once", async () => {
+    searchConfig.braveKey = "brave-test";
+    mock.method(globalThis, "fetch", async () => json({ web: { results: [
+      { title: "<strong>One</strong>", url: "https://one.example/", description: "First   <strong>result</strong>." },
+      { title: "One again", url: "https://one.example/", description: "duplicate" },
+      { title: "Two", url: "https://two.example/", description: "x".repeat(1_000) },
+    ] } }));
     const result = await webSearch("a query");
-    assert.equal(urls.length, 1);
-    assert.equal(urls[0], `${SEARXNG}/search?q=a%20query&format=json&categories=general`);
     assert.deepEqual(result.urls, ["https://one.example/", "https://two.example/"]);
     assert.equal(result.items[0]!.title, "One");
     assert.equal(result.items[0]!.snippet, "First result.");
@@ -1184,43 +1152,10 @@ describe("search sources", () => {
     assert.ok(result.text.startsWith("[1] One\n    URL: https://one.example/"));
   });
 
-  it("says no results when SearXNG's engines answered with none", async () => {
-    searchConfig.searxngUrl = SEARXNG;
-    const calls = mock.method(globalThis, "fetch", async () => json({ results: [], unresponsive_engines: [] }));
-    const result = await webSearch("nothing matches this");
-    assert.equal(result.text, "No results found.");
-    assert.equal(calls.mock.callCount(), 1);
-  });
-
-  it("falls back to DuckDuckGo when SearXNG is down", async () => {
-    searchConfig.searxngUrl = SEARXNG;
-    mock.method(globalThis, "fetch", async (url: string) => {
-      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      if (url.startsWith(SEARXNG)) throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") });
-      return ddgPage();
-    });
-    const result = await webSearch("q");
-    assert.deepEqual(result.urls, ["https://ddg.example/a"]);
-  });
-
-  it("pauses SearXNG when all its engines refused, and uses the next source meanwhile", async () => {
-    searchConfig.searxngUrl = SEARXNG;
-    const asked: string[] = [];
-    mock.method(globalThis, "fetch", async (url: string) => {
-      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      asked.push(url.startsWith(SEARXNG) ? "searxng" : "ddg");
-      return url.startsWith(SEARXNG) ? json({ results: [], unresponsive_engines: [["google", "CAPTCHA"]] }) : ddgPage();
-    });
-    assert.deepEqual((await webSearch("first")).urls, ["https://ddg.example/a"]);
-    assert.deepEqual((await webSearch("second")).urls, ["https://ddg.example/a"]);
-    assert.deepEqual(asked, ["searxng", "ddg", "ddg"]);
-  });
-
   it("is blocked only when every source refused", async () => {
-    searchConfig.searxngUrl = SEARXNG;
-    const calls = mock.method(globalThis, "fetch", async (url: string) =>
-      url.startsWith(SEARXNG) ? new Response("", { status: 429 }) : new Response(BOT_CHECK_HTML, { status: 202 })
-    );
+    searchConfig.braveKey = "brave-test";
+    searchConfig.tavilyKey = "tvly-test";
+    const calls = mock.method(globalThis, "fetch", async () => new Response("", { status: 429 }));
     const result = await webSearch("q");
     assert.equal(result.blocked, true);
     assert.equal(result.text, BLOCKED_TEXT);
@@ -1228,20 +1163,17 @@ describe("search sources", () => {
     assert.equal(calls.mock.callCount(), 2);
   });
 
-  it("reports an error, not a block, when SearXNG errors and DuckDuckGo is down", async () => {
-    searchConfig.searxngUrl = SEARXNG;
-    mock.method(globalThis, "fetch", async (url: string) =>
-      url.startsWith(SEARXNG) ? new Response("", { status: 403 }) : new Response("", { status: 500 })
-    );
+  it("reports an error, not a block, when a source errors and none refused", async () => {
+    searchConfig.braveKey = "brave-test";
+    mock.method(globalThis, "fetch", async () => new Response("", { status: 500 }));
     const result = await webSearch("q");
     assert.equal(result.blocked, undefined);
-    assert.ok(result.text.includes("JSON format"));
+    assert.ok(result.text.includes("Brave answered with status 500"));
   });
 
   it("asks Brave's API first, with its key, and says Brave answered", async () => {
     searchConfig.braveKey = "brave-test";
     searchConfig.tavilyKey = "tvly-test";
-    searchConfig.searxngUrl = SEARXNG;
     const asked: string[] = [];
     let token = "";
     mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
@@ -1252,7 +1184,7 @@ describe("search sources", () => {
         return json({ web: { results: [{ title: "B <strong>one</strong>", url: "https://b.example/", description: "brave <strong>says</strong>" }] } });
       }
       asked.push(url);
-      return ddgPage();
+      return new Response("", { status: 500 });
     });
     const result = await webSearch("the question");
     assert.deepEqual(asked, ["brave"]);
@@ -1269,34 +1201,29 @@ describe("search sources", () => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.includes("api.search.brave.com")) { asked.push("brave"); return new Response("", { status: 429 }); }
       if (url.includes("api.tavily.com")) { asked.push("tavily"); return json({ results: [{ title: "T", url: "https://t.example/", content: "t" }] }); }
-      asked.push("ddg");
-      return ddgPage();
+      asked.push("other");
+      return new Response("", { status: 500 });
     });
     assert.equal((await webSearch("first")).source, "tavily");
     assert.equal((await webSearch("second")).source, "tavily");
     assert.deepEqual(asked, ["brave", "tavily", "tavily"]);
   });
 
-  it("asks Tavily with the key, before SearXNG and DuckDuckGo", async () => {
-    searchConfig.searxngUrl = SEARXNG;
+  it("asks Tavily with the key when Brave isn't set up", async () => {
     searchConfig.tavilyKey = "tvly-test";
     const asked: string[] = [];
     let auth = "";
     let body: { query?: string } = {};
     mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      if (url.startsWith(SEARXNG)) {
-        asked.push("searxng");
-        return new Response("", { status: 502 });
-      }
       if (url.includes("api.tavily.com")) {
         asked.push("tavily");
         auth = new Headers(init?.headers).get("authorization") ?? "";
         body = JSON.parse(String(init?.body));
         return json({ results: [{ title: "T", url: "https://t.example/", content: "tavily says" }] });
       }
-      asked.push("ddg");
-      return ddgPage();
+      asked.push("other");
+      return new Response("", { status: 500 });
     });
     const result = await webSearch("the question");
     assert.deepEqual(asked, ["tavily"]);
@@ -1310,12 +1237,12 @@ describe("search sources", () => {
     const asked: string[] = [];
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      asked.push(url.includes("api.tavily.com") ? "tavily" : "ddg");
-      return url.includes("api.tavily.com") ? new Response("", { status: 432 }) : ddgPage();
+      asked.push(url.includes("api.tavily.com") ? "tavily" : "other");
+      return new Response("", { status: 432 });
     });
-    await webSearch("one");
-    await webSearch("two");
-    assert.deepEqual(asked, ["tavily", "ddg", "ddg"]);
+    assert.equal((await webSearch("one")).blocked, true);
+    assert.equal((await webSearch("two")).blocked, true);
+    assert.deepEqual(asked, ["tavily"]);
   });
 
   it("names a refused Tavily key", async () => {
@@ -1394,8 +1321,8 @@ describe("robots.txt", () => {
 });
 
 describe("search sources by default", () => {
-  it("never scrapes DuckDuckGo unless DUCKDUCKGO_HTML=1, and says when no source is set up", async () => {
-    searchConfig.duckduckgoHtml = false;
+  it("with no API source set up, says so and asks nothing", async () => {
+    searchConfig.braveKey = "";
     const fetchMock = mock.method(globalThis, "fetch", async () => new Response(""));
     const result = await webSearch("anything");
     assert.equal(result.text, NO_SOURCE_TEXT);

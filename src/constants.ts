@@ -11,7 +11,6 @@ export const FETCH_TIMEOUT_MS = 10_000;
 export const MAX_REDIRECTS = 5;
 
 // Search
-export const DUCKDUCKGO_SEARCH_URL = "https://html.duckduckgo.com/html/";
 export const DUCKDUCKGO_INSTANT_URL = "https://api.duckduckgo.com/";
 export const BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search";
 export const TAVILY_SEARCH_URL = "https://api.tavily.com/search";

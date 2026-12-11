@@ -2,7 +2,9 @@
 
 An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server in TypeScript that gives local LLMs deep web research capabilities — search the web, automatically read the most relevant pages, and gather enough material to synthesize a real answer. Built with [OWASP security for LLM applications](https://owasp.org/www-project-top-10-for-large-language-model-applications/) as a first priority, and for [LM Studio](https://lmstudio.ai).
 
-Web search needs an API key: [Brave Search API](https://brave.com/search/api/) or [Tavily](https://tavily.com) (see [Search sources](#search-sources)). Without one, `web_search` says no source is set up; `wikipedia_search`, `instant_answer` and `fetch_page` work with no key.
+**It follows the terms of every service it uses.** Web searches go only through official search APIs, the [Brave Search API](https://brave.com/search/api/) or [Tavily](https://tavily.com), never by scraping a search engine's result pages. Pages are read only where the site's `robots.txt` allows, and every request names the tool and its owner. See [Terms of service](#terms-of-service).
+
+Web search needs one of those API keys (see [Search sources](#search-sources)). Without one, `web_search` says no source is set up; `wikipedia_search`, `instant_answer` and `fetch_page` need no key.
 
 Forked from [`minimal-mcp-web-search`](https://github.com/akuttruff/minimal-mcp-web-search), which provides basic web access through single-query search and page fetching. A single search and a handful of snippets isn't enough for questions that need real investigation — this project adds a `research` tool designed to mimic how a model like Claude approaches a research task.
 
@@ -14,7 +16,7 @@ Forked from [`minimal-mcp-web-search`](https://github.com/akuttruff/minimal-mcp-
 
 **`web_search`** — Lightweight search that returns up to 10 result titles, URLs, and snippets without fetching page contents, from the first [search source](#search-sources) that answers. Useful for surveying results before deciding which pages to read.
 
-**`instant_answer`** — Direct factual answers from DuckDuckGo's Instant Answer API, sourced from Wikipedia and other knowledge bases. Best for static encyclopedic facts: definitions, people, places, and "what is X" queries. Not suitable for real-time data like the current date or live prices — use `current_datetime` or `web_search` for those. Returns `"No instant answer available for this query."` when no answer is found or on network errors — fall back to `research` in that case.
+**`instant_answer`** — Direct factual answers from DuckDuckGo's public [Instant Answer API](https://duckduckgo.com/api), sourced from Wikipedia and other knowledge bases. Best for static encyclopedic facts: definitions, people, places, and "what is X" queries. Not suitable for real-time data like the current date or live prices — use `current_datetime` or `web_search` for those. Returns `"No instant answer available for this query."` when no answer is found or on network errors — fall back to `research` in that case.
 
 **`wikipedia_search`** — Searches Wikipedia and returns article summaries with links. Best for encyclopedic topics, historical events, scientific concepts, and notable people or places. Complements `web_search` with authoritative structured knowledge.
 
@@ -22,7 +24,7 @@ Forked from [`minimal-mcp-web-search`](https://github.com/akuttruff/minimal-mcp-
 
 ## Dependencies
 
-One runtime dependency: `@modelcontextprotocol/sdk`. SearXNG, if you use it, is a separate program you run yourself; Tavily is reached with plain `fetch`, no SDK.
+One runtime dependency: `@modelcontextprotocol/sdk`. Brave and Tavily are reached with plain `fetch`, no SDK.
 
 ## Setup
 
@@ -62,70 +64,40 @@ Each search tries the sources that are set up, in this order, until one answers:
 
 | Source | Set with | Cost | Notes |
 |---|---|---|---|
-| [Brave Search API](https://brave.com/search/api/) | `BRAVE_SEARCH_API_KEY` | Prepaid, with $5 of free credit a month (about 1,000 searches) | Brave's official API and its own index. Its terms allow only transient storage of results (the 10-minute cache below). Tried first. |
-| [SearXNG](https://docs.searxng.org) | `SEARXNG_URL`, e.g. `http://127.0.0.1:8888` | Free, self-hosted | A meta-search engine: it asks several engines (Brave, Bing, Google, DuckDuckGo…) at once and merges their results. **It scrapes those engines' result pages, which their terms don't allow**; prefer an API source. |
+| [Brave Search API](https://brave.com/search/api/) | `BRAVE_SEARCH_API_KEY` | Prepaid, with $5 of free credit a month (about 1,000 searches) | Brave's official API and its own index. |
 | [Tavily](https://tavily.com) | `TAVILY_API_KEY` | 1,000 free searches a month, then paid | A search API built for agents. Every query is sent to Tavily under your key. |
-| DuckDuckGo | `DUCKDUCKGO_HTML=1` (off by default), tried last | Free | Scrapes DuckDuckGo's HTML page, which its terms don't allow, and it answers a burst of searches with a bot check ("bots use DuckDuckGo too"). |
 
-Both settings are read from the server's environment, so set them in its `env` block in `mcp.json` (as above). Set either, both, or neither.
+Both are read from the server's environment, so set them in its `env` block in `mcp.json` (as above). With neither, `web_search` and `research` say that no search source is set up.
 
-A source that is down or answers with an error is skipped for that search only, and the next one is asked. SearXNG answering with no results while all its engines worked is a real "No results found." and isn't retried elsewhere.
+A source that is down or answers with an error is skipped for that search only, and the next one is asked.
 
-### Running SearXNG
+Earlier versions also scraped DuckDuckGo's HTML results page and could use a SearXNG instance. Both are gone: scraping a search engine's result pages breaks its terms, and SearXNG works by scraping Google, Bing, Brave and DuckDuckGo.
 
-Any SearXNG instance works as long as its JSON output is turned on: by default it only serves HTML and answers `format=json` with 403. A minimal `settings.yml` for an instance that only this machine uses:
+### Terms of service
 
-```yaml
-use_default_settings: true
+What this server does to stay within the terms of the services it reaches:
 
-server:
-  secret_key: "change-me"      # or set SEARXNG_SECRET
-  bind_address: "127.0.0.1"    # this machine only
-  port: 8888
-  limiter: false               # the bot limiter is for public instances
-  public_instance: false
-
-search:
-  formats:
-    - html
-    - json                     # what this server reads
-
-# Optional: more web engines, so one refusing matters less.
-engines:
-  - name: brave
-    disabled: false
-  - name: bing
-    disabled: false
-```
-
-The quickest way to run it is the official container: `docker run -p 127.0.0.1:8888:8080 -v ./searxng:/etc/searxng searxng/searxng`, with the file above as `./searxng/settings.yml`. Inside the container SearXNG listens on 8080 whatever the file says; `-p 127.0.0.1:8888:8080` is what keeps it on this machine. It also installs without a container; see [SearXNG's installation docs](https://docs.searxng.org/admin/installation.html). Check it with:
-
-```bash
-curl 'http://127.0.0.1:8888/search?q=test&format=json'
-```
-
-Keep it on `127.0.0.1` (or behind your own authentication): an open instance is a free search proxy for anyone who finds it.
-
-### Being a good citizen
-
+- **Search through official APIs only.** Brave and Tavily are called with your own key, through the APIs they offer for this. Nothing scrapes a search engine's result pages.
+- **Brave's storage limit.** Brave's terms allow only transient storage of results. The only copy kept is the 10-minute in-memory cache below, gone when the server stops. Brave's terms also bar using results to train or evaluate AI models; this server only passes them to the model as context for an answer.
 - **robots.txt.** Before reading a page, `fetch_page` and `research` read the site's `robots.txt` (RFC 9309) and skip a page it disallows, telling the model so. Rules for `minimal-mcp-deep-research` apply if a site names it, else the `*` rules. No `robots.txt` (a 4xx) allows everything; a server error (5xx) allows nothing. Each site's file is remembered for an hour.
-- **User-Agent.** Every request sends `minimal-mcp-deep-research/1.0 (https://github.com/akuttruff)`, naming the tool and its owner, as Wikimedia's User-Agent policy asks.
-- **Which source answered.** `web_search` ends with `(Search source: brave)`, `tavily`, `searxng` or `duckduckgo`, so a fallback is visible.
+- **A User-Agent that says who's asking.** Every request sends `minimal-mcp-deep-research/1.0 (https://github.com/akuttruff)`, naming the tool and its owner, as [Wikimedia's User-Agent policy](https://meta.wikimedia.org/wiki/User-Agent_policy) asks.
+- **Public APIs used as offered.** Wikipedia is read through its own search and summary APIs, and DuckDuckGo's Instant Answer API through its public endpoint.
+- **Polite pacing.** Searches go out one at a time, and a source that refuses is left alone for 10 minutes (below).
+- **Which source answered.** `web_search` ends with `(Search source: brave)` or `(Search source: tavily)`.
 
 ### Pacing, caching and refusals
 
-- **One at a time.** Searches go out one after another, at least 1.5 seconds apart, even when `research` is given several queries. A burst of simultaneous searches is what trips a search engine's bot check. A `research` call takes a few seconds longer for it.
+- **One at a time.** Searches go out one after another, at least 1.5 seconds apart, even when `research` is given several queries, well inside each API's rate limit. A `research` call takes a few seconds longer for it.
 - **Cache.** A query repeated within 10 minutes (ignoring case and surrounding spaces) is answered from memory without searching again. Failed and refused searches aren't cached.
-- **Refusals pause a source.** A source that refuses — DuckDuckGo's bot check, a rate limit (HTTP 429), Tavily's plan limits (432/433), or SearXNG with every engine refusing — is left alone for 10 minutes rather than asked again, which would only prolong the block. The next source is used meanwhile.
-- **Saying so plainly.** Only when every source has refused does a search report it, in words meant for the model: the engines are refusing searches for now, which says nothing about the topic, so answer from what you know and say the web couldn't be checked. Before this, a bot-check page parsed as "No results found.", and models concluded either that nothing existed on the topic or that their tools were broken.
+- **Refusals pause a source.** A source that refuses — a rate limit (HTTP 429), Brave's spent credit (402), or Tavily's plan limits (432/433) — is left alone for 10 minutes rather than asked again, which would only prolong the block. The next source is used meanwhile.
+- **Saying so plainly.** Only when every source has refused does a search report it, in words meant for the model: the search services are refusing searches for now, which says nothing about the topic, so answer from what you know and say the web couldn't be checked. Without it, a refusal read as "No results found.", and models concluded either that nothing existed on the topic or that their tools were broken.
 
 The timings live in `SEARCH_PACING` in `src/utils.ts`.
 
 ### Troubleshooting
 
-- **"Search unavailable"**: every source refused, or none is set up. Brave answers 429 at its rate limit and 402 when the credit is spent: check the balance in Brave's dashboard. The pause lifts after 10 minutes. With SearXNG, check that it's running (`curl http://127.0.0.1:8888/healthz` answers `OK`) and look at its log for engines reporting a CAPTCHA or being suspended.
-- **"SearXNG refused the JSON format"**: add `json` to `search.formats` in its `settings.yml` and restart it.
-- **"SearXNG at … connect ECONNREFUSED"** (seen only if every source fails): SearXNG isn't running at `SEARXNG_URL`.
+- **"Search unavailable"**: every source refused, or none is set up. Brave answers 429 at its rate limit and 402 when the credit is spent: check the balance in Brave's dashboard. The pause lifts after 10 minutes.
+- **"Brave refused the API key"**: check `BRAVE_SEARCH_API_KEY`.
 - **"Tavily refused the API key"**: check `TAVILY_API_KEY`.
 - **Changes don't take effect**: toggle `mcp/deep-research` off and on in LM Studio.
 
@@ -134,10 +106,10 @@ The timings live in `SEARCH_PACING` in `src/utils.ts`.
 ```bash
 echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1.0.0"}}}
 {"jsonrpc":"2.0","method":"notifications/initialized"}
-{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"research","arguments":{"queries":["latest TypeScript release","TypeScript 6 new features"]}}}' | SEARXNG_URL=http://127.0.0.1:8888 node dist/index.js
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"research","arguments":{"queries":["latest TypeScript release","TypeScript 6 new features"]}}}' | BRAVE_SEARCH_API_KEY=<your key> node dist/index.js
 ```
 
-Swap `SEARXNG_URL=…` for `BRAVE_SEARCH_API_KEY=…` to try Brave.
+Use `TAVILY_API_KEY=…` instead to try Tavily.
 
 `npm test` builds and runs the test suite; it makes no network requests.
 
@@ -188,7 +160,7 @@ A read-only fetch tool still has reach: prompt-injected content could steer the 
 - Page fetches only reach the public internet. Loopback, private (RFC 1918), link-local, CGNAT (incl. Tailscale), multicast and IPv6 local addresses are refused, as are `localhost`, single-label hostnames and `.local`/`.internal`/`.lan`/`.home.arpa` names. Hostnames are resolved and every resulting address is checked, and redirects are followed manually (up to 5) so each hop is checked too. Known limit: `fetch` resolves the host again after the check, so DNS rebinding isn't fully closed without a custom connector.
 - LM Studio's chat window displays a confirmation dialog before every tool execution, keeping a human in the loop. Clients calling LM Studio's REST API with integrations enabled get no such dialog, which is why the network restrictions above are enforced in the server itself.
 - Tool descriptions are intentionally narrow to prevent creative misuse by the model.
-- Search sources aren't something the model can choose: `SEARXNG_URL` and `TAVILY_API_KEY` come only from the server's environment. That is why SearXNG may sit on `127.0.0.1` even though page fetches refuse local addresses; the result URLs it returns are still fetched only through the public-internet check.
+- Search sources aren't something the model can choose: `BRAVE_SEARCH_API_KEY` and `TAVILY_API_KEY` come only from the server's environment. The result URLs they return are fetched only through the public-internet check.
 
 ### [LLM10 — Unbounded consumption](https://genai.owasp.org/llmrisk/llm102025-unbounded-consumption/) (MEDIUM)
 
@@ -212,19 +184,19 @@ Third-party dependencies are a vector for malicious code.
 **Mitigations:**
 - Single runtime dependency (`@modelcontextprotocol/sdk`), maintained by Anthropic.
 - No transitive dependency tree to audit beyond the SDK itself.
-- SearXNG and Tavily are optional and add no packages: SearXNG runs as its own program, and both are called with the built-in `fetch`.
+- Brave and Tavily add no packages: both are called with the built-in `fetch`.
 
 ### [LLM07 — System prompt leakage](https://genai.owasp.org/llmrisk/llm072025-system-prompt-leakage/) (LOW)
 
 System prompts containing secrets or internal logic can be extracted by adversarial queries.
 
 **Mitigations:**
-- The server runs locally and needs no secrets. The one optional secret, `TAVILY_API_KEY`, is read from the environment, sent only to Tavily's API in an `Authorization` header, and never appears in a tool result or error message.
+- The server runs locally. Its only secrets are the search API keys, `BRAVE_SEARCH_API_KEY` and `TAVILY_API_KEY`. Each is read from the environment, sent only to its own API in a header, and never appears in a tool result or error message.
 - Tool descriptions contain no privileged information.
 
 ### Privacy of searches
 
-Every query the model searches for leaves the machine, and queries can carry details from the conversation. DuckDuckGo and SearXNG's engines see each query coming from your IP address but tied to no account. Tavily sees each query under your API key. Choose sources with that in mind.
+Every query the model searches for leaves the machine, and queries can carry details from the conversation. Brave and Tavily see each query under your API key. Check each service's privacy terms. Choose sources with that in mind.
 
 ### Important caveat
 

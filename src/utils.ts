@@ -3,7 +3,6 @@ import { isIP } from "node:net";
 import {
   BRAVE_SEARCH_URL,
   DUCKDUCKGO_INSTANT_URL,
-  DUCKDUCKGO_SEARCH_URL,
   FETCH_TIMEOUT_MS,
   MAX_CONTENT_LENGTH,
   MAX_REDIRECTS,
@@ -244,36 +243,30 @@ export interface SearchResults {
 }
 
 /**
- * What a search says when the sources have refused it (DuckDuckGo's bot
- * check, a rate limit) instead of answering. Worded for the model: without
+ * What a search says when the sources have refused it (a rate limit, a
+ * spent credit balance) instead of answering. Worded for the model: without
  * it, a challenge page parsed as "No results found." and the model concluded
  * there was nothing to find, or that its tools were broken.
  */
 export const BLOCKED_TEXT =
-  "Search unavailable: the search engines are refusing searches from this machine for now (too many in a short time), " +
+  "Search unavailable: the search services are refusing searches for now (a rate limit or a spent credit balance), " +
   "so there are no results. This says nothing about the topic. Searching is paused for a few minutes; until then, " +
   "answer from what you know and say that the web could not be checked.";
 
 /**
  * Where searches go, in order; each one that is set is tried until one
- * answers. Read from the environment (the MCP client's config):
+ * answers. Only official search APIs, used within their terms: nothing here
+ * scrapes a search engine's result pages. Read from the environment (the
+ * MCP client's config):
  *
  * - BRAVE_SEARCH_API_KEY: Brave's Search API (official; prepaid, with $5 of
  *   free credit a month). Its terms allow only transient storage of results,
  *   which the 10-minute cache below is.
- * - SEARXNG_URL: a SearXNG instance with its JSON format turned on, e.g.
- *   http://127.0.0.1:8888. It asks several engines at once, so one engine
- *   refusing doesn't stop a search.
  * - TAVILY_API_KEY: Tavily's search API (a free key gives 1,000 searches a month).
- * - DUCKDUCKGO_HTML=1: DuckDuckGo's HTML results page, last. Off unless set:
- *   it scrapes a page DuckDuckGo's terms don't allow automated use of, and it
- *   answers a burst of searches with a bot check.
  */
 export const searchConfig = {
   braveKey: process.env.BRAVE_SEARCH_API_KEY?.trim() ?? "",
-  searxngUrl: process.env.SEARXNG_URL?.trim() ?? "",
   tavilyKey: process.env.TAVILY_API_KEY?.trim() ?? "",
-  duckduckgoHtml: process.env.DUCKDUCKGO_HTML?.trim() === "1",
 };
 
 /** What a search says when no source is set up: worded for the model, as BLOCKED_TEXT is. */
@@ -281,14 +274,9 @@ export const NO_SOURCE_TEXT =
   "Search unavailable: no search source is set up for this tool (BRAVE_SEARCH_API_KEY or TAVILY_API_KEY), so there are no results. " +
   "This says nothing about the topic; answer from what you know and say that the web could not be checked.";
 
-/** DuckDuckGo's bot check: status 202 and a page asking to pick the squares with a duck in them. */
-export function isBotCheck(status: number, html: string): boolean {
-  return status === 202 || /anomaly-modal|challenge-form|bots use DuckDuckGo too/i.test(html);
-}
-
 /**
- * Searches go out one at a time, a little apart: a burst of them is what
- * trips a search engine's bot check. A source that has refused is left
+ * Searches go out one at a time, a little apart, inside every API's rate
+ * limit. A source that has refused is left
  * alone for a while rather than asked again (which only prolongs the
  * block), and a query asked again soon after is answered from the cache.
  */
@@ -322,11 +310,9 @@ interface SearchSource {
 /** The sources set up in searchConfig, in the order they're tried. */
 function searchSources(): SearchSource[] {
   const sources: SearchSource[] = [];
-  // Official APIs first.
+  // Brave, then Tavily: official APIs only.
   if (searchConfig.braveKey) sources.push({ name: "brave", search: braveSearch });
   if (searchConfig.tavilyKey) sources.push({ name: "tavily", search: tavilySearch });
-  if (searchConfig.searxngUrl) sources.push({ name: "searxng", search: searxngSearch });
-  if (searchConfig.duckduckgoHtml) sources.push({ name: "duckduckgo", search: duckDuckGoSearch });
   return sources;
 }
 
@@ -413,40 +399,6 @@ const shorten = (text: string): string => {
   return flat.length <= SNIPPET_MAX ? flat : flat.slice(0, SNIPPET_MAX).replace(/\s+\S*$/, "") + "…";
 };
 
-/** A SearXNG instance's JSON results. Results from all its engines arrive merged and ranked. */
-async function searxngSearch(query: string): Promise<SearchResults> {
-  const url = `${searchConfig.searxngUrl.replace(/\/+$/, "")}/search?q=${encodeURIComponent(query)}&format=json&categories=general`;
-  let response: Response;
-  try {
-    response = await fetch(url, { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
-  } catch (error) {
-    return failed(`Search failed: SearXNG at ${searchConfig.searxngUrl} ${describeError(error)}`);
-  }
-  if (response.status === 429) return blocked();
-  if (response.status === 403) return failed("Search failed: SearXNG refused the JSON format (add json to search.formats in its settings).");
-  if (!response.ok) return failed(`Search failed: SearXNG answered with status ${response.status}`);
-
-  interface SearxngResponse {
-    results?: Array<{ title?: string; url?: string; content?: string }>;
-    unresponsive_engines?: unknown[];
-  }
-  let data: SearxngResponse;
-  try {
-    data = (await response.json()) as SearxngResponse;
-  } catch {
-    return failed("Search failed: SearXNG sent something that isn't JSON.");
-  }
-  const results = data.results ?? [];
-  // Nothing back because every engine refused or timed out isn't "no results".
-  if (results.length === 0 && (data.unresponsive_engines?.length ?? 0) > 0) return blocked();
-  return listResults(results.map((r) => ({
-    // Engines bold the matched words; as markdown that's noise, as with DuckDuckGo below.
-    title: stripHtml((r.title ?? "").replace(/<\/?b>/gi, "")),
-    url: r.url ?? "",
-    snippet: shorten(stripHtml((r.content ?? "").replace(/<\/?b>/gi, ""))),
-  })));
-}
-
 /** Brave's Search API. 429 is its rate or credit limit, 402 a spent balance: refusals, not errors. */
 async function braveSearch(query: string): Promise<SearchResults> {
   const url = `${BRAVE_SEARCH_URL}?q=${encodeURIComponent(query)}&count=${SEARCH_RESULTS_LIMIT}`;
@@ -508,58 +460,6 @@ async function tavilySearch(query: string): Promise<SearchResults> {
     url: r.url ?? "",
     snippet: shorten(r.content ?? ""),
   })));
-}
-
-/** DuckDuckGo's HTML results page, parsed. */
-async function duckDuckGoSearch(query: string): Promise<SearchResults> {
-  const url = `${DUCKDUCKGO_SEARCH_URL}?q=${encodeURIComponent(query)}`;
-
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      headers: { "User-Agent": USER_AGENT },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-  } catch (error) {
-    return failed(`Search failed: ${describeError(error)}`);
-  }
-
-  if (!response.ok) {
-    return failed(`Search failed with status ${response.status}`);
-  }
-
-  const html = await response.text();
-  if (isBotCheck(response.status, html)) return blocked();
-  const results: string[] = [];
-  const urls: string[] = [];
-  const items: SearchItem[] = [];
-  const resultPattern =
-    /<a[^>]+class="result__a"[^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?<a[^>]+class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi;
-
-  const seen = new Set<string>();
-  let match: RegExpExecArray | null;
-  let count = 0;
-  while ((match = resultPattern.exec(html)) !== null && count < SEARCH_RESULTS_LIMIT) {
-    const resultUrl = decodeURIComponent(
-      match[1]?.replace(/.*uddg=([^&]*).*/, "$1") ?? match[1] ?? ""
-    );
-    if (seen.has(resultUrl)) continue;
-    seen.add(resultUrl);
-    // DuckDuckGo bolds each matched word; as markdown that's pure noise
-    // ("**Secondary** **Progressions**"), so drop the emphasis first.
-    const title = stripHtml((match[2] ?? "").replace(/<\/?b>/gi, ""));
-    const snippet = stripHtml((match[3] ?? "").replace(/<\/?b>/gi, ""));
-    results.push(`[${count + 1}] ${title}\n    URL: ${resultUrl}\n    ${snippet}`);
-    urls.push(resultUrl);
-    items.push({ title, url: resultUrl, snippet });
-    count++;
-  }
-
-  if (results.length === 0) {
-    return { text: "No results found.", urls: [], items: [] };
-  }
-
-  return { text: results.join("\n\n"), urls, items };
 }
 
 export async function instantAnswer(query: string): Promise<string> {
