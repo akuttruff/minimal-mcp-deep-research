@@ -62,9 +62,10 @@ Each search tries the sources that are set up, in this order, until one answers:
 
 | Source | Set with | Cost | Notes |
 |---|---|---|---|
-| [SearXNG](https://docs.searxng.org) | `SEARXNG_URL`, e.g. `http://127.0.0.1:8888` | Free, self-hosted | A meta-search engine: it asks several engines (Brave, Bing, Google, DuckDuckGo…) at once and merges their results, so one engine refusing doesn't stop a search. No account. |
+| [Brave Search API](https://brave.com/search/api/) | `BRAVE_SEARCH_API_KEY` | Prepaid, with $5 of free credit a month (about 1,000 searches) | Brave's official API and its own index. Its terms allow only transient storage of results (the 10-minute cache below). Tried first. |
+| [SearXNG](https://docs.searxng.org) | `SEARXNG_URL`, e.g. `http://127.0.0.1:8888` | Free, self-hosted | A meta-search engine: it asks several engines (Brave, Bing, Google, DuckDuckGo…) at once and merges their results. **It scrapes those engines' result pages, which their terms don't allow**; prefer an API source. |
 | [Tavily](https://tavily.com) | `TAVILY_API_KEY` | 1,000 free searches a month, then paid | A search API built for agents. Every query is sent to Tavily under your key. |
-| DuckDuckGo | always on, tried last | Free | No key, but it answers a burst of searches with a bot check ("bots use DuckDuckGo too"), which can last a while. |
+| DuckDuckGo | always on, tried last | Free | Scrapes DuckDuckGo's HTML page, which its terms don't allow, and it answers a burst of searches with a bot check ("bots use DuckDuckGo too"). |
 
 Both settings are read from the server's environment, so set them in its `env` block in `mcp.json` (as above). Set either, both, or neither.
 
@@ -104,6 +105,12 @@ curl 'http://127.0.0.1:8888/search?q=test&format=json'
 ```
 
 Keep it on `127.0.0.1` (or behind your own authentication): an open instance is a free search proxy for anyone who finds it.
+
+### Being a good citizen
+
+- **robots.txt.** Before reading a page, `fetch_page` and `research` read the site's `robots.txt` (RFC 9309) and skip a page it disallows, telling the model so. Rules for `minimal-mcp-deep-research` apply if a site names it, else the `*` rules. No `robots.txt` (a 4xx) allows everything; a server error (5xx) allows nothing. Each site's file is remembered for an hour.
+- **User-Agent.** Every request sends `minimal-mcp-deep-research/1.0 (https://github.com/akuttruff)`, naming the tool and its owner, as Wikimedia's User-Agent policy asks.
+- **Which source answered.** `web_search` ends with `(Search source: brave)`, `tavily`, `searxng` or `duckduckgo`, so a fallback is visible.
 
 ### Pacing, caching and refusals
 

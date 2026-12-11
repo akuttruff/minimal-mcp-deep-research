@@ -3,13 +3,17 @@ export const SERVER_NAME = "minimal-mcp-deep-research";
 export const SERVER_VERSION = "1.0.0";
 
 // HTTP
-export const USER_AGENT = "MinimalMCP/1.0";
+/** Names the tool and how to reach its owner, as Wikimedia's User-Agent policy asks of every client. */
+export const USER_AGENT = "minimal-mcp-deep-research/1.0 (https://github.com/akuttruff)";
+/** The name this tool answers to in robots.txt; "*" rules apply when no group names it. */
+export const ROBOTS_TOKEN = "minimal-mcp-deep-research";
 export const FETCH_TIMEOUT_MS = 10_000;
 export const MAX_REDIRECTS = 5;
 
 // Search
 export const DUCKDUCKGO_SEARCH_URL = "https://html.duckduckgo.com/html/";
 export const DUCKDUCKGO_INSTANT_URL = "https://api.duckduckgo.com/";
+export const BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search";
 export const TAVILY_SEARCH_URL = "https://api.tavily.com/search";
 export const WIKIPEDIA_SEARCH_URL = "https://en.wikipedia.org/w/api.php";
 export const WIKIPEDIA_SUMMARY_URL = "https://en.wikipedia.org/api/rest_v1/page/summary";
