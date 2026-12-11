@@ -1,5 +1,9 @@
 import { lookup as dnsLookup } from "node:dns/promises";
+import http from "node:http";
+import https from "node:https";
 import { isIP } from "node:net";
+import { Readable, pipeline } from "node:stream";
+import zlib from "node:zlib";
 import {
   BRAVE_SEARCH_URL,
   FETCH_TIMEOUT_MS,
@@ -237,13 +241,13 @@ export function isPrivateAddress(ip: string): boolean {
   return false;
 }
 
-/** Why this URL may not be fetched, or null if it points at the public internet. */
-export async function checkPublicUrl(url: URL): Promise<string | null> {
+/** The public addresses this URL's host resolves to, or why it may not be fetched. */
+export async function publicAddresses(url: URL): Promise<string[] | string> {
   if (url.protocol !== "https:" && url.protocol !== "http:") {
     return "Only http and https URLs are supported.";
   }
   const host = url.hostname.replace(/^\[|\]$/g, "").replace(/\.$/, "").toLowerCase();
-  if (isIP(host)) return isPrivateAddress(host) ? REFUSED : null;
+  if (isIP(host)) return isPrivateAddress(host) ? REFUSED : [host];
   // Single-label names ("router", "nas") resolve on the local network.
   if (host === "localhost" || !host.includes(".") || LOCAL_SUFFIXES.some((s) => host.endsWith(s))) {
     return REFUSED;
@@ -255,17 +259,75 @@ export async function checkPublicUrl(url: URL): Promise<string | null> {
     return `Could not resolve host: ${host}`;
   }
   if (addresses.length === 0 || addresses.some(isPrivateAddress)) return REFUSED;
-  return null;
+  return addresses;
 }
+
+/** Why this URL may not be fetched, or null if it points at the public internet. */
+export async function checkPublicUrl(url: URL): Promise<string | null> {
+  const checked = await publicAddresses(url);
+  return typeof checked === "string" ? checked : null;
+}
+
+/**
+ * A GET to `url` that connects to `address` -- the one just checked -- rather
+ * than looking the host up again, so a DNS server can't answer "public" for
+ * the check and "local network" for the connection (DNS rebinding). The
+ * hostname still goes in the Host header and to TLS, so certificates are
+ * checked as usual. Built on node:http(s), which take a lookup function;
+ * the built-in fetch doesn't without a dependency.
+ */
+export function pinnedFetch(url: URL, address: string, init: { headers: Record<string, string>; signal: AbortSignal }): Promise<Response> {
+  const client = url.protocol === "https:" ? https : http;
+  const family = isIP(address);
+  return new Promise((resolve, reject) => {
+    const request = client.request({
+      protocol: url.protocol,
+      hostname: url.hostname.replace(/^\[|\]$/g, ""),
+      port: url.port || undefined,
+      path: `${url.pathname}${url.search}`,
+      method: "GET",
+      headers: { ...init.headers, "Accept-Encoding": "gzip, deflate, br" },
+      signal: init.signal,
+      lookup: ((_host: string, options: { all?: boolean }, callback: (...args: unknown[]) => void) =>
+        options?.all ? callback(null, [{ address, family }]) : callback(null, address, family)) as never,
+    }, (res) => {
+      const headers = new Headers();
+      for (const [name, value] of Object.entries(res.headers)) {
+        if (Array.isArray(value)) value.forEach((v) => headers.append(name, v));
+        else if (value !== undefined) headers.set(name, String(value));
+      }
+      const status = res.statusCode ?? 502;
+      if (status === 204 || status === 304 || (status >= 300 && status < 400)) {
+        res.resume();
+        resolve(new Response(null, { status, headers }));
+        return;
+      }
+      // Decompressed here, as fetch would.
+      const encoding = (res.headers["content-encoding"] ?? "").toLowerCase();
+      const inflate = encoding === "gzip" || encoding === "x-gzip" ? zlib.createGunzip()
+        : encoding === "deflate" ? zlib.createInflate()
+        : encoding === "br" ? zlib.createBrotliDecompress() : null;
+      let body: Readable = res;
+      if (inflate) {
+        headers.delete("content-encoding");
+        headers.delete("content-length");
+        body = pipeline(res, inflate, () => undefined);
+      }
+      resolve(new Response(Readable.toWeb(body) as ReadableStream<Uint8Array>, { status, headers }));
+    });
+    request.on("error", reject);
+    request.end();
+  });
+}
+
+/** How safeFetch connects: pinnedFetch, or (in tests) a stand-in. */
+export const transport = { fetch: pinnedFetch };
 
 /**
  * fetch(), refusing non-public destinations -- including ones reached by
  * redirect, which are followed by hand so every hop is checked. Returns an
- * error message instead of a Response when refused.
- *
- * Known limit: fetch resolves the host again after the check, so a DNS
- * server that answers differently the second time (rebinding) could slip
- * through. Closing that needs a custom connector, i.e. a dependency.
+ * error message instead of a Response when refused. Each hop connects to the
+ * address that was checked (pinnedFetch), not to a fresh lookup.
  */
 export async function safeFetch(url: string): Promise<Response | string> {
   let current: URL;
@@ -275,12 +337,11 @@ export async function safeFetch(url: string): Promise<Response | string> {
     return "Invalid URL provided.";
   }
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const refusal = await checkPublicUrl(current);
-    if (refusal) return refusal;
-    const response = await fetch(current.href, {
+    const checked = await publicAddresses(current);
+    if (typeof checked === "string") return checked;
+    const response = await transport.fetch(current, checked[0]!, {
       headers: { "User-Agent": USER_AGENT },
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      redirect: "manual",
     });
     const location = response.headers.get("location");
     if (response.status >= 300 && response.status < 400 && location) {
@@ -755,7 +816,7 @@ export async function readPage(url: string): Promise<PageResult> {
     if (blocked) return { ok: false, text: blocked };
     return { ok: true, text };
   } catch (error) {
-    if (error instanceof Error && error.name === "TimeoutError") {
+    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
       return { ok: false, text: `Request timed out after ${FETCH_TIMEOUT_MS / 1_000} seconds.` };
     }
     return { ok: false, text: `Fetch error: ${error instanceof Error ? error.message : String(error)}` };
