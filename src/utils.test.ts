@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   getCurrentDatetime, stripHtml, truncate, wrapAsData, fetchPage, webSearch, deepResearch, wikipediaSearch,
   resolver, isPrivateAddress, checkPublicUrl, detectBlockedPage, queryTerms, selectPassages, interleave,
-  BLOCKED_TEXT, NO_SOURCE_TEXT, SEARCH_PACING, resetSearchState, searchConfig, parseRobots, robotsAllows, resetRobots,
+  BLOCKED_TEXT, NO_SOURCE_TEXT, SEARCH_PACING, resetSearchState, searchConfig, parseRobots, robotsAllows, resetRobots, readCapped,
 } from "./utils.js";
 import { MAX_CONTENT_LENGTH, MAX_RESEARCH_LENGTH, RESEARCH_FETCH_COUNT, RESEARCH_FETCH_COUNT_MAX, SEARCH_RESULTS_LIMIT } from "./constants.js";
 
@@ -1135,5 +1135,24 @@ describe("search sources by default", () => {
     assert.equal(result.text, NO_SOURCE_TEXT);
     assert.equal(result.failed, true);
     assert.equal(fetchMock.mock.callCount(), 0);
+  });
+});
+
+describe("readCapped", () => {
+  it("stops reading a response past the byte limit, and drops the connection", async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) { pulled++; controller.enqueue(new TextEncoder().encode("x".repeat(1_000))); },
+      cancel() { cancelled = true; },
+    });
+    const text = await readCapped(new Response(endless), 5_500);
+    assert.equal(text.length, 5_500);
+    assert.ok(pulled <= 8, `pulled ${pulled} chunks`);
+    assert.equal(cancelled, true);
+  });
+
+  it("reads a short response whole, multi-byte characters included", async () => {
+    assert.equal(await readCapped(new Response("café – naïve"), 1_000), "café – naïve");
   });
 });
