@@ -120,6 +120,8 @@ Web pages can contain hidden instructions meant to manipulate the model. Wikiped
 
 **Mitigations:**
 - `<script>`, `<style>`, `<noscript>` and HTML comments are stripped before anything else, and `<head>` is removed entirely.
+- Anything a browser wouldn't show is removed, since that's where injected instructions usually hide: elements marked `hidden` or `aria-hidden="true"`, elements styled inline with `display:none`, `visibility:hidden`, `font-size:0` or `opacity:0`, elements with the usual hiding classes (`sr-only`, `visually-hidden`, `d-none` and the like, unless a responsive class such as `d-md-flex` shows them on wider screens), and `<template>` contents. Nested elements go with their parent. Known limit: an element hidden by a rule in the site's stylesheet, under a class name not on that list, isn't detected.
+- Invisible characters are removed from everything a tool returns: zero-width characters, the soft hyphen, text-direction overrides, and the Unicode "tag" characters that can spell out a whole instruction nobody can see.
 - Navigation chrome (`<nav>`, `<footer>`, `<aside>`) is removed, and when a page has a `<main>` element only its content is kept.
 - What's left is converted to markdown (headings, links, code blocks, emphasis, lists), never passed on as HTML.
 - Pages that are really bot checks or access walls ("Checking your browser…") are reported as unavailable rather than passed on as content.
