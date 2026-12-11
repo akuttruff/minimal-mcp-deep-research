@@ -11,7 +11,6 @@ export const FETCH_TIMEOUT_MS = 10_000;
 export const MAX_REDIRECTS = 5;
 
 // Search
-export const DUCKDUCKGO_INSTANT_URL = "https://api.duckduckgo.com/";
 export const BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search";
 export const TAVILY_SEARCH_URL = "https://api.tavily.com/search";
 export const WIKIPEDIA_SEARCH_URL = "https://en.wikipedia.org/w/api.php";
@@ -52,9 +51,9 @@ export const TOOLS = [
     annotations: { title: "Deep research", ...READS_WEB },
     description:
       "Deep research on any topic. The most thorough tool available — use it as your default for complex or multi-faceted questions. " +
-      "Automatically searches the web, fetches an instant answer from knowledge bases, and reads the top pages. " +
+      "Automatically searches the web and reads the top pages. " +
       "Provide multiple queries approaching the topic from different angles: pages are read from each query's results in turn. " +
-      "Returns an instant answer (when available), search result snippets grouped by query, and the most relevant passages of each page read, organized by source.",
+      "Returns search result snippets grouped by query, and the most relevant passages of each page read, organized by source.",
     inputSchema: {
       type: "object" as const,
       properties: {
@@ -97,34 +96,12 @@ export const TOOLS = [
     },
   },
   {
-    name: "instant_answer",
-    annotations: { title: "Instant answer", ...READS_WEB },
-    description:
-      "Best for static encyclopedic facts: definitions, people, places, historical events, concepts, 'what is X'. " +
-      "Returns a single direct answer sourced from Wikipedia and other knowledge bases. Fast — no page fetching. " +
-      "Not suitable for real-time or dynamic queries (current date, live prices, recent news) — use web_search or research for those. " +
-      "If it returns nothing (obscure or ambiguous topic), follow up with wikipedia_search or research.",
-    inputSchema: {
-      type: "object" as const,
-      properties: {
-        query: {
-          type: "string",
-          description: "Query to look up",
-        },
-        queries: {
-          type: "array",
-          items: { type: "string" },
-          description: "Alternative to query — if provided, the first query is used.",
-        },
-      },
-    },
-  },
-  {
     name: "wikipedia_search",
     annotations: { title: "Wikipedia search", ...READS_WEB },
     description:
       "Search Wikipedia and return summaries for the top matching articles. " +
-      "Use this when instant_answer returns nothing, when a topic has multiple related articles worth comparing, " +
+      "Best for static encyclopedic facts (definitions, people, places, historical events, concepts, 'what is X'), " +
+      "when a topic has multiple related articles worth comparing, " +
       "or when you need a citable Wikipedia source. " +
       "Not useful for current events or anything without a Wikipedia article — use research instead.",
     inputSchema: {

@@ -2,7 +2,6 @@ import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import {
   BRAVE_SEARCH_URL,
-  DUCKDUCKGO_INSTANT_URL,
   FETCH_TIMEOUT_MS,
   MAX_CONTENT_LENGTH,
   MAX_REDIRECTS,
@@ -462,85 +461,6 @@ async function tavilySearch(query: string): Promise<SearchResults> {
   })));
 }
 
-export async function instantAnswer(query: string): Promise<string> {
-  const url = `${DUCKDUCKGO_INSTANT_URL}?q=${encodeURIComponent(query)}&format=json&no_html=1&skip_disambig=1`;
-
-  let response: Response;
-  try {
-    response = await fetch(url, {
-      headers: { "User-Agent": USER_AGENT },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-  } catch (error) {
-    if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
-      return "";
-    }
-    return "";
-  }
-
-  if (!response.ok) {
-    return "";
-  }
-
-  interface DdgInstantAnswer {
-    Abstract: string;
-    AbstractSource: string;
-    AbstractURL: string;
-    Heading: string;
-    Answer: string;
-    Definition: string;
-    DefinitionSource: string;
-    DefinitionURL: string;
-    RelatedTopics: Array<{ Text?: string; FirstURL?: string }>;
-    Infobox?: { content: Array<{ label: string; value: string }> };
-  }
-
-  try {
-    const data = (await response.json()) as DdgInstantAnswer;
-
-    const parts: string[] = [];
-
-    if (data.Heading) parts.push(`## ${data.Heading}`);
-
-    if (data.Abstract) {
-      parts.push(data.Abstract);
-      if (data.AbstractSource && data.AbstractURL) {
-        parts.push(`Source: [${data.AbstractSource}](${data.AbstractURL})`);
-      }
-    } else if (data.Answer) {
-      parts.push(data.Answer);
-    } else if (data.Definition) {
-      parts.push(data.Definition);
-      if (data.DefinitionSource && data.DefinitionURL) {
-        parts.push(`Source: [${data.DefinitionSource}](${data.DefinitionURL})`);
-      }
-    }
-
-    if (data.Infobox?.content?.length) {
-      const infoLines = data.Infobox.content
-        .slice(0, 10)
-        .map(({ label, value }) => `- **${label}**: ${value}`);
-      parts.push("\n### Details\n" + infoLines.join("\n"));
-    }
-
-    const relatedTopics = data.RelatedTopics
-      ?.filter((t) => t.Text && t.FirstURL)
-      .slice(0, 5)
-      .map((t) => `- [${t.Text}](${t.FirstURL})`);
-    if (relatedTopics?.length) {
-      parts.push("\n### Related Topics\n" + relatedTopics.join("\n"));
-    }
-
-    if (parts.length === 0) {
-      return "";
-    }
-
-    return truncate(parts.join("\n\n"));
-  } catch {
-    return "";
-  }
-}
-
 interface WikipediaSearchResult {
   title: string;
   snippet: string;
@@ -856,12 +776,8 @@ export async function deepResearch(queries: string[], fetchCount?: number): Prom
   const normalizedFetchCount = Number.isFinite(fetchCount) ? Math.floor(fetchCount!) : RESEARCH_FETCH_COUNT;
   const resolvedFetchCount = Math.min(Math.max(1, normalizedFetchCount), RESEARCH_FETCH_COUNT_MAX);
 
-  // The instant answer and the searches are asked together; the searches
-  // themselves go out one at a time (see SEARCH_PACING).
-  const [iaResult, ...searchResults] = await Promise.all([
-    instantAnswer(queries[0] ?? "").catch(() => ""),
-    ...queries.map((q) => webSearch(q)),
-  ]);
+  // The searches go out one at a time (see SEARCH_PACING).
+  const searchResults = await Promise.all(queries.map((q) => webSearch(q)));
 
   const sections: string[] = [];
 
@@ -869,11 +785,6 @@ export async function deepResearch(queries: string[], fetchCount?: number): Prom
   // sections below as the web having nothing on the topic.
   if (searchResults.some((r) => r.blocked)) {
     sections.push("## Search unavailable\n\n" + BLOCKED_TEXT);
-  }
-
-  // Include instant answer if one was found (empty string means unavailable or error)
-  if (iaResult) {
-    sections.push("## Instant Answer\n\n" + iaResult);
   }
 
   // Snippets grouped by query, each result listed once, a few per query:
