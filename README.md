@@ -44,6 +44,7 @@ npm run build
       "args": [
         "--permission",
         "--allow-fs-read=/absolute/path/to/minimal-mcp-deep-research/",
+        "--allow-net",
         "/absolute/path/to/minimal-mcp-deep-research/dist/index.js"
       ],
       "env": { "BRAVE_SEARCH_API_KEY": "<your key>" }
@@ -52,7 +53,10 @@ npm run build
 }
 ```
 
-   The two `--permission` lines run the server under [Node's permission model](https://nodejs.org/api/permissions.html): it can read its own folder and nothing else on disk, can't write files, and can't start other programs. They're optional, and need Node 22 or newer. Leave them out and it runs with your user's full access.
+   The flags before the path run the server under [Node's permission model](https://nodejs.org/api/permissions.html): it can read its own folder and nothing else on disk, can't write files, and can't start other programs. They're optional; leave them out and it runs with your user's full access. Which ones to use depends on the Node that `command` runs (`node -v`):
+
+   - **Node 25 or newer:** all three, as above. From Node 25 the permission model also blocks the network unless `--allow-net` is given, and without it every search and page fetch fails with `ERR_ACCESS_DENIED`.
+   - **Node 22–24:** leave out `--allow-net`, which those versions reject. They don't restrict the network.
 
 4. Save, and toggle on `mcp/deep-research` in the Integrations panel.
 5. Start a new chat and ask something that needs current information.
@@ -98,6 +102,7 @@ The timings live in `SEARCH_PACING` in `src/utils.ts`.
 - **"Search unavailable: the search services are refusing searches for now"**: every source refused. Brave answers 429 at its rate limit and 402 when the credit is spent; check the balance in Brave's dashboard. The pause lifts after 10 minutes.
 - **"Brave refused the API key"** or **"Tavily refused the API key"**: check the key in `env`.
 - **"Page not fetched: the site's robots.txt asks tools like this one not to fetch it"**: working as intended. The model can use the search snippet or another source.
+- **Every search and page fetch fails with `ERR_ACCESS_DENIED`**: the server runs under `--permission` on Node 25 or newer without `--allow-net`. Add it (see [Setup](#connect-to-lm-studio)).
 - **Changes don't take effect**: toggle `mcp/deep-research` off and on in LM Studio.
 
 ## Testing
@@ -161,7 +166,7 @@ Everything the model searches for or fetches leaves the machine, and it can carr
 **Mitigations:**
 - One runtime dependency, `@modelcontextprotocol/sdk`, maintained by Anthropic.
 - The search APIs add no packages: they're called with the built-in `fetch`.
-- Run with `--permission` (see [Setup](#connect-to-lm-studio)), the server can't read your files, write anywhere or start programs, even if a dependency or the server itself were compromised. Network access isn't limited by it.
+- Run with `--permission` (see [Setup](#connect-to-lm-studio)), the server can't read your files, write anywhere or start programs, even if a dependency or the server itself were compromised. It still needs the network (`--allow-net` on Node 25 and newer), which the checks under LLM06 limit to the public internet.
 
 ### [LLM05 — Improper output handling](https://genai.owasp.org/llmrisk/llm052025-improper-output-handling/) (HIGH)
 
