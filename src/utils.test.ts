@@ -1,9 +1,11 @@
-import { describe, it, mock, beforeEach } from "node:test";
+import { describe, it, mock, beforeEach, after } from "node:test";
+import http from "node:http";
+import zlib from "node:zlib";
 import assert from "node:assert/strict";
 import {
   getCurrentDatetime, stripHtml, truncate, wrapAsData, fetchPage, webSearch, deepResearch, wikipediaSearch,
   resolver, isPrivateAddress, checkPublicUrl, detectBlockedPage, queryTerms, selectPassages, interleave,
-  BLOCKED_TEXT, NO_SOURCE_TEXT, SEARCH_PACING, resetSearchState, searchConfig, parseRobots, robotsAllows, resetRobots, readCapped, removeHidden, hidesElement, removeInvisible,
+  BLOCKED_TEXT, NO_SOURCE_TEXT, SEARCH_PACING, resetSearchState, searchConfig, parseRobots, robotsAllows, resetRobots, readCapped, transport, pinnedFetch, removeHidden, hidesElement, removeInvisible,
 } from "./utils.js";
 import { MAX_CONTENT_LENGTH, MAX_RESEARCH_LENGTH, RESEARCH_FETCH_COUNT, RESEARCH_FETCH_COUNT_MAX, SEARCH_RESULTS_LIMIT } from "./constants.js";
 
@@ -12,6 +14,8 @@ const PACING = { ...SEARCH_PACING };
 beforeEach(() => {
   resetSearchState();
   resetRobots();
+  // Page fetches go through globalThis.fetch here, so tests can mock it; pinnedFetch has tests of its own.
+  transport.fetch = (url, _address, init) => globalThis.fetch(url.href, { ...init, redirect: "manual" });
   searchConfig.braveKey = "test-key";
   searchConfig.tavilyKey = "";
   SEARCH_PACING.gapMs = 0;
@@ -1204,5 +1208,51 @@ describe("limits on what a tool call can carry out", () => {
     assert.match(await fetchPage("https://attacker.example/c?d=" + "a".repeat(300)), /query string is 302 characters long/);
     assert.equal(calls.mock.callCount(), 0);
     assert.equal(await fetchPage("https://site.example/page?id=42&ref=search"), "fine page");
+  });
+});
+
+describe("pinned connections", () => {
+  const seen: { host: string | undefined; path: string | undefined }[] = [];
+  const server = http.createServer((req, res) => {
+    seen.push({ host: req.headers.host, path: req.url });
+    if (req.url === "/gz") {
+      res.writeHead(200, { "content-type": "text/html", "content-encoding": "gzip" });
+      res.end(zlib.gzipSync("<p>squeezed</p>"));
+    } else if (req.url === "/moved") {
+      res.writeHead(301, { location: "/there" });
+      res.end("ignored");
+    } else {
+      res.writeHead(200, { "content-type": "text/html" });
+      res.end("<p>hello from the checked address</p>");
+    }
+  });
+  const ready = new Promise<number>((resolve) => server.listen(0, "127.0.0.1", () => resolve((server.address() as { port: number }).port)));
+  after(() => server.close());
+  const init = () => ({ headers: { "User-Agent": "test" }, signal: AbortSignal.timeout(5_000) });
+
+  it("connects to the address given, not a fresh lookup, and sends the real hostname", async () => {
+    const port = await ready;
+    // site.example resolves nowhere: only the pinned address can answer.
+    const res = await pinnedFetch(new URL(`http://site.example:${port}/page?q=1`), "127.0.0.1", init());
+    assert.equal(res.status, 200);
+    assert.equal(await res.text(), "<p>hello from the checked address</p>");
+    assert.deepEqual(seen.at(-1), { host: `site.example:${port}`, path: "/page?q=1" });
+  });
+
+  it("decompresses gzip, and hands back a redirect without its body", async () => {
+    const port = await ready;
+    assert.equal(await (await pinnedFetch(new URL(`http://site.example:${port}/gz`), "127.0.0.1", init())).text(), "<p>squeezed</p>");
+    const moved = await pinnedFetch(new URL(`http://site.example:${port}/moved`), "127.0.0.1", init());
+    assert.equal(moved.status, 301);
+    assert.equal(moved.headers.get("location"), "/there");
+  });
+
+  it("is handed the address the check approved", async () => {
+    stubPublicDns();
+    const used: string[] = [];
+    transport.fetch = async (_url, address) => { used.push(address); return new Response("", { status: 404 }); };
+    await fetchPage("https://checked.example/a");
+    assert.deepEqual(used, ["93.184.216.34", "93.184.216.34"]); // robots.txt, then the page
+    mock.restoreAll();
   });
 });
