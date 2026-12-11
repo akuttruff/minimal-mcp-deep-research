@@ -34,6 +34,72 @@ export function getCurrentDatetime(): string {
   });
 }
 
+// --- Hidden content (OWASP LLM01) ---
+//
+// Injected instructions are usually hidden from people and left for the
+// model: an element a browser doesn't show, or characters that don't render.
+// Neither reaches the model.
+
+const VOID_ELEMENTS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+const HIDING_CLASSES = /(?:^|\s)(hidden|d-none|sr-only|visually-hidden|screen-reader-text|screenreader-only)(?=\s|$)/i;
+/** A class that shows the element again at some screen width (Bootstrap's d-md-flex, Tailwind's md:block): then it's visible. */
+const SHOWN_AT_WIDTH = /(?:^|\s)(?:d-(?:sm|md|lg|xl|xxl)-(?!none)[a-z-]+|(?:sm|md|lg|xl|2xl):(?!hidden)(?:block|flex|inline|inline-block|inline-flex|grid|inline-grid|table|contents|flow-root))(?=\s|$)/i;
+const HIDING_STYLE = /(?:^|;)\s*(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:\.0+)?(?:px|em|rem|pt|%)?\s*(?:!important)?\s*(?:;|$)|opacity\s*:\s*0(?:\.0+)?\s*(?:!important)?\s*(?:;|$))/i;
+
+/** Whether an opening tag's attributes hide the element from people. */
+export function hidesElement(attrs: string): boolean {
+  if (/(?:^|\s)hidden(?=[\s=/>]|$)/i.test(attrs)) return true;
+  if (/(?:^|\s)aria-hidden\s*=\s*["']?true/i.test(attrs)) return true;
+  const style = /(?:^|\s)style\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+  if (style && HIDING_STYLE.test(style[1] ?? style[2] ?? "")) return true;
+  const cls = /(?:^|\s)class\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(attrs);
+  const classes = cls?.[1] ?? cls?.[2] ?? "";
+  return HIDING_CLASSES.test(classes) && !SHOWN_AT_WIDTH.test(classes);
+}
+
+/** The page without its hidden elements, nested ones included, and without <template> contents. */
+export function removeHidden(html: string): string {
+  let out = html.replace(/<template[^>]*>[\s\S]*?<\/template>/gi, "");
+  const open = /<([a-z][a-z0-9-]*)\b([^>]*)>/gi;
+  let match: RegExpExecArray | null;
+  while ((match = open.exec(out)) !== null) {
+    const tag = match[1]!.toLowerCase();
+    const attrs = match[2] ?? "";
+    if (!hidesElement(attrs)) continue;
+    const start = match.index;
+    if (VOID_ELEMENTS.has(tag) || attrs.trimEnd().endsWith("/")) {
+      out = out.slice(0, start) + out.slice(open.lastIndex);
+      open.lastIndex = start;
+      continue;
+    }
+    // Find the matching close tag, counting nested elements of the same name.
+    const scan = new RegExp(`<(/?)${tag}\\b[^>]*>`, "gi");
+    scan.lastIndex = open.lastIndex;
+    let depth = 1;
+    let end = -1;
+    let m: RegExpExecArray | null;
+    while ((m = scan.exec(out)) !== null) {
+      depth += m[1] ? -1 : 1;
+      if (depth === 0) { end = scan.lastIndex; break; }
+    }
+    // Unclosed: drop only the opening tag, as nothing marks where it ends.
+    out = out.slice(0, start) + out.slice(end >= 0 ? end : open.lastIndex);
+    open.lastIndex = start;
+  }
+  return out;
+}
+
+/**
+ * Characters that render as nothing or reorder what's shown: zero-width
+ * characters, the soft hyphen, direction overrides and isolates, and the
+ * Unicode "tag" block that can spell out a whole hidden instruction.
+ */
+const INVISIBLE = /[\u00AD\u200B-\u200F\u202A-\u202E\u2060-\u2064\u2066-\u2069\uFEFF]|\uDB40[\uDC00-\uDC7F]/g;
+
+export function removeInvisible(text: string): string {
+  return text.replace(INVISIBLE, "");
+}
+
 export function stripHtml(html: string): string {
   // Remove <head> entirely (title, meta, inline CSS/JS bleed into text otherwise)
   let text = html.replace(/<head[^>]*>[\s\S]*?<\/head>/gi, "");
@@ -41,6 +107,8 @@ export function stripHtml(html: string): string {
   text = text.replace(/<!--[\s\S]*?-->/g, "");
   // Remove script, style, noscript tags and their contents
   text = text.replace(/<(script|style|noscript)[^>]*>[\s\S]*?<\/\1>/gi, "");
+  // Remove what a browser wouldn't show: hidden elements and <template> contents
+  text = removeHidden(text);
   // Remove navigation noise entirely (nav, footer, aside contain chrome, not content)
   text = text.replace(/<(nav|footer|aside)[^>]*>[\s\S]*?<\/\1>/gi, "");
   // Extract <main> content when available — skip the page chrome, focus on the article
@@ -105,7 +173,8 @@ export function truncate(text: string): string {
 export function wrapAsData(toolName: string, content: string): string {
   // Neutralize our own delimiters inside the content, so a page containing
   // "</content></tool_result>" can't close the wrapper and pose as instructions.
-  const safe = content.replace(/<(\/?)(tool_result|content|context)\b/gi, "&lt;$1$2");
+  // Invisible characters go first, so they can't split a delimiter tag the escaping below would catch.
+  const safe = removeInvisible(content).replace(/<(\/?)(tool_result|content|context)\b/gi, "&lt;$1$2");
   return [
     `<tool_result source="${toolName}">`,
     `<context>The following is content retrieved from the web.`,
