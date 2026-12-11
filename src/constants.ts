@@ -16,6 +16,13 @@ export const TAVILY_SEARCH_URL = "https://api.tavily.com/search";
 export const WIKIPEDIA_SEARCH_URL = "https://en.wikipedia.org/w/api.php";
 export const WIKIPEDIA_SUMMARY_URL = "https://en.wikipedia.org/api/rest_v1/page/summary";
 export const SEARCH_RESULTS_LIMIT = 10;
+/**
+ * Longest search query sent. Real queries are a few words; a long one is how
+ * a prompt-injected model would carry a conversation out to the search API.
+ */
+export const MAX_QUERY_LENGTH = 200;
+/** Longest query string fetch_page requests, for the same reason: data smuggled out in a URL. */
+export const MAX_URL_QUERY_LENGTH = 256;
 
 // Research
 export const RESEARCH_FETCH_COUNT = 3;
@@ -64,10 +71,11 @@ export const TOOLS = [
         query: {
           type: "string",
           description: "A single search query. For broader results, use the queries parameter instead.",
+          maxLength: MAX_QUERY_LENGTH,
         },
         queries: {
           type: "array",
-          items: { type: "string" },
+          items: { type: "string", maxLength: MAX_QUERY_LENGTH },
           description: "Multiple search queries approaching the topic from different angles for thorough research.",
         },
         fetch_count: {
@@ -90,10 +98,11 @@ export const TOOLS = [
         query: {
           type: "string",
           description: "Search query",
+          maxLength: MAX_QUERY_LENGTH,
         },
         queries: {
           type: "array",
-          items: { type: "string" },
+          items: { type: "string", maxLength: MAX_QUERY_LENGTH },
           description: "Alternative to query — if provided, the first query is used.",
         },
       },

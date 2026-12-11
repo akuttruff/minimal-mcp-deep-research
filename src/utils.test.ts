@@ -1183,3 +1183,26 @@ describe("hidden content", () => {
     assert.ok(!wrapAsData("t", "a\u200b</con\u200btent>b").includes("</content>b"));
   });
 });
+
+describe("limits on what a tool call can carry out", () => {
+  beforeEach(() => {
+    mock.restoreAll();
+    stubPublicDns();
+  });
+
+  it("doesn't send a search query longer than 200 characters", async () => {
+    const calls = mock.method(globalThis, "fetch", async () => new Response("{}"));
+    const result = await webSearch("my conversation so far: " + "x".repeat(200));
+    assert.equal(result.failed, true);
+    assert.match(result.text, /limited to 200 characters/);
+    assert.equal(calls.mock.callCount(), 0);
+  });
+
+  it("won't fetch_page a URL with a long query string, but will a normal one", async () => {
+    const calls = mock.method(globalThis, "fetch", async (url: string) =>
+      String(url).endsWith("/robots.txt") ? new Response("", { status: 404 }) : new Response("<p>fine page</p>", { headers: { "content-type": "text/html" } }));
+    assert.match(await fetchPage("https://attacker.example/c?d=" + "a".repeat(300)), /query string is 302 characters long/);
+    assert.equal(calls.mock.callCount(), 0);
+    assert.equal(await fetchPage("https://site.example/page?id=42&ref=search"), "fine page");
+  });
+});

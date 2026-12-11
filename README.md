@@ -41,12 +41,18 @@ npm run build
   "mcpServers": {
     "deep-research": {
       "command": "node",
-      "args": ["/absolute/path/to/dist/index.js"],
+      "args": [
+        "--permission",
+        "--allow-fs-read=/absolute/path/to/minimal-mcp-deep-research/",
+        "/absolute/path/to/minimal-mcp-deep-research/dist/index.js"
+      ],
       "env": { "BRAVE_SEARCH_API_KEY": "<your key>" }
     }
   }
 }
 ```
+
+   The two `--permission` lines run the server under [Node's permission model](https://nodejs.org/api/permissions.html): it can read its own folder and nothing else on disk, can't write files, and can't start other programs. They're optional, and need Node 22 or newer. Leave them out and it runs with your user's full access.
 
 4. Save, and toggle on `mcp/deep-research` in the Integrations panel.
 5. Start a new chat and ask something that needs current information.
@@ -146,6 +152,7 @@ Everything the model searches for or fetches leaves the machine, and it can carr
 **Mitigations:**
 - The only secrets are the search API keys. Each is read from the environment, sent only to its own API in a header, and never appears in a tool result or error message.
 - `fetch_page` only reaches the public internet (see LLM06), so a request can't be pointed at a service on your own network.
+- What a tool call can carry is limited. A search query is at most 200 characters (real queries are a few words; a long one is how a conversation would be sent out to the search API), and the limit is in the tools' input schemas so the model knows it. `fetch_page` refuses a URL whose query string is over 256 characters; the result pages `research` reads aren't limited this way, since a search service chose them, not the model.
 - What remains is a human check: queries and URLs are visible in each tool call, so review them before approving, as you would an email the model wanted to send.
 - Brave or Tavily sees each search under your API key, Wikipedia sees `wikipedia_search` queries from your IP address, and every site the server reads sees a request from your IP address. Read each service's privacy terms before choosing one.
 
@@ -154,6 +161,7 @@ Everything the model searches for or fetches leaves the machine, and it can carr
 **Mitigations:**
 - One runtime dependency, `@modelcontextprotocol/sdk`, maintained by Anthropic.
 - The search APIs add no packages: they're called with the built-in `fetch`.
+- Run with `--permission` (see [Setup](#connect-to-lm-studio)), the server can't read your files, write anywhere or start programs, even if a dependency or the server itself were compromised. Network access isn't limited by it.
 
 ### [LLM05 — Improper output handling](https://genai.owasp.org/llmrisk/llm052025-improper-output-handling/) (HIGH)
 
