@@ -27,6 +27,10 @@ export const MIN_PAGE_TEXT = 200;
 
 // Content
 export const MAX_CONTENT_LENGTH = 10_000;
+/** Most of a page this server downloads; the rest is never read. Far more HTML than any article needs. */
+export const MAX_PAGE_BYTES = 2_000_000;
+/** Most of a robots.txt it reads: RFC 9309 asks crawlers to read at least 500 KiB. */
+export const MAX_ROBOTS_BYTES = 512_000;
 export const MAX_RESEARCH_LENGTH = 50_000;
 
 // Every tool only reads; all but current_datetime reach out to the web.

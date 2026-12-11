@@ -4,8 +4,10 @@ import {
   BRAVE_SEARCH_URL,
   FETCH_TIMEOUT_MS,
   MAX_CONTENT_LENGTH,
+  MAX_PAGE_BYTES,
   MAX_REDIRECTS,
   MAX_RESEARCH_LENGTH,
+  MAX_ROBOTS_BYTES,
   MIN_PAGE_TEXT,
   RESEARCH_FETCH_COUNT,
   RESEARCH_FETCH_COUNT_MAX,
@@ -550,6 +552,31 @@ export function detectBlockedPage(text: string): string | null {
   return null;
 }
 
+/**
+ * A response's text, reading at most `maxBytes` and dropping the connection
+ * after that, so a huge or endless response can't fill memory (OWASP LLM10).
+ */
+export async function readCapped(response: Response, maxBytes: number): Promise<string> {
+  if (!response.body) return "";
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let read = 0;
+  try {
+    while (read < maxBytes) {
+      const { done, value } = await reader.read();
+      if (done) return text + decoder.decode();
+      const chunk = value.byteLength > maxBytes - read ? value.subarray(0, maxBytes - read) : value;
+      read += chunk.byteLength;
+      text += decoder.decode(chunk, { stream: true });
+    }
+    await reader.cancel().catch(() => undefined);
+    return text + decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 // --- robots.txt (RFC 9309) ---
 
 interface RobotsRule { allow: boolean; pattern: string }
@@ -612,7 +639,7 @@ async function robotsFor(origin: string): Promise<RobotsRule[] | null> {
   try {
     const response = await safeFetch(`${origin}/robots.txt`);
     if (typeof response === "string") rules = [];
-    else if (response.ok) rules = parseRobots((await response.text()).slice(0, 500_000));
+    else if (response.ok) rules = parseRobots(await readCapped(response, MAX_ROBOTS_BYTES));
     else rules = response.status >= 500 ? null : [];
   } catch {
     // Unreachable (refused, timed out): the page fetch that follows reports why. Not remembered.
@@ -649,7 +676,7 @@ export async function readPage(url: string): Promise<PageResult> {
       return { ok: false, text: `Unsupported content type: ${contentType}. Only text and JSON are supported.` };
     }
 
-    const text = stripHtml(await response.text());
+    const text = stripHtml(await readCapped(response, MAX_PAGE_BYTES));
     const blocked = detectBlockedPage(text);
     if (blocked) return { ok: false, text: blocked };
     return { ok: true, text };
