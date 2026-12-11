@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   getCurrentDatetime, stripHtml, truncate, wrapAsData, fetchPage, webSearch, deepResearch, instantAnswer, wikipediaSearch,
   resolver, isPrivateAddress, checkPublicUrl, detectBlockedPage, queryTerms, selectPassages, interleave,
-  BLOCKED_TEXT, SEARCH_PACING, isBotCheck, resetSearchState, searchConfig, parseRobots, robotsAllows, resetRobots,
+  BLOCKED_TEXT, NO_SOURCE_TEXT, SEARCH_PACING, isBotCheck, resetSearchState, searchConfig, parseRobots, robotsAllows, resetRobots,
 } from "./utils.js";
 import { DUCKDUCKGO_INSTANT_URL, MAX_CONTENT_LENGTH, MAX_RESEARCH_LENGTH, RESEARCH_FETCH_COUNT, RESEARCH_FETCH_COUNT_MAX, SEARCH_RESULTS_LIMIT } from "./constants.js";
 
@@ -15,6 +15,7 @@ beforeEach(() => {
   searchConfig.braveKey = "";
   searchConfig.searxngUrl = "";
   searchConfig.tavilyKey = "";
+  searchConfig.duckduckgoHtml = true;
   SEARCH_PACING.gapMs = 0;
   SEARCH_PACING.cooldownMs = PACING.cooldownMs;
   SEARCH_PACING.cacheMs = PACING.cacheMs;
@@ -1389,5 +1390,16 @@ describe("robots.txt", () => {
     });
     await fetchPage("https://ua.example/");
     assert.equal(agent, "minimal-mcp-deep-research/1.0 (https://github.com/akuttruff)");
+  });
+});
+
+describe("search sources by default", () => {
+  it("never scrapes DuckDuckGo unless DUCKDUCKGO_HTML=1, and says when no source is set up", async () => {
+    searchConfig.duckduckgoHtml = false;
+    const fetchMock = mock.method(globalThis, "fetch", async () => new Response(""));
+    const result = await webSearch("anything");
+    assert.equal(result.text, NO_SOURCE_TEXT);
+    assert.equal(result.failed, true);
+    assert.equal(fetchMock.mock.callCount(), 0);
   });
 });

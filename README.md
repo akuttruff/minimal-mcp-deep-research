@@ -2,7 +2,7 @@
 
 An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server in TypeScript that gives local LLMs deep web research capabilities — search the web, automatically read the most relevant pages, and gather enough material to synthesize a real answer. Built with [OWASP security for LLM applications](https://owasp.org/www-project-top-10-for-large-language-model-applications/) as a first priority, and for [LM Studio](https://lmstudio.ai).
 
-It works with no API keys: searches go to [DuckDuckGo](https://duckduckgo.com) and encyclopedic lookups to [Wikipedia](https://en.wikipedia.org/wiki/Special:Statistics). For searches that keep working under heavy use, point it at a self-hosted [SearXNG](https://docs.searxng.org) instance or a [Tavily](https://tavily.com) key (see [Search sources](#search-sources)).
+Web search needs an API key: [Brave Search API](https://brave.com/search/api/) or [Tavily](https://tavily.com) (see [Search sources](#search-sources)). Without one, `web_search` says no source is set up; `wikipedia_search`, `instant_answer` and `fetch_page` work with no key.
 
 Forked from [`minimal-mcp-web-search`](https://github.com/akuttruff/minimal-mcp-web-search), which provides basic web access through single-query search and page fetching. A single search and a handful of snippets isn't enough for questions that need real investigation — this project adds a `research` tool designed to mimic how a model like Claude approaches a research task.
 
@@ -43,13 +43,13 @@ npm run build
     "deep-research": {
       "command": "node",
       "args": ["/absolute/path/to/dist/index.js"],
-      "env": { "SEARXNG_URL": "http://127.0.0.1:8888" }
+      "env": { "BRAVE_SEARCH_API_KEY": "<your key>" }
     }
   }
 }
 ```
 
-   The `env` block is optional; leave it out to search with DuckDuckGo alone. See [Search sources](#search-sources).
+   Without a key, `web_search` reports that no source is set up. See [Search sources](#search-sources).
 
 4. Save. Toggle on `mcp/deep-research` in the Integrations panel.
 5. Start a new chat and ask something that requires current information.
@@ -65,7 +65,7 @@ Each search tries the sources that are set up, in this order, until one answers:
 | [Brave Search API](https://brave.com/search/api/) | `BRAVE_SEARCH_API_KEY` | Prepaid, with $5 of free credit a month (about 1,000 searches) | Brave's official API and its own index. Its terms allow only transient storage of results (the 10-minute cache below). Tried first. |
 | [SearXNG](https://docs.searxng.org) | `SEARXNG_URL`, e.g. `http://127.0.0.1:8888` | Free, self-hosted | A meta-search engine: it asks several engines (Brave, Bing, Google, DuckDuckGo…) at once and merges their results. **It scrapes those engines' result pages, which their terms don't allow**; prefer an API source. |
 | [Tavily](https://tavily.com) | `TAVILY_API_KEY` | 1,000 free searches a month, then paid | A search API built for agents. Every query is sent to Tavily under your key. |
-| DuckDuckGo | always on, tried last | Free | Scrapes DuckDuckGo's HTML page, which its terms don't allow, and it answers a burst of searches with a bot check ("bots use DuckDuckGo too"). |
+| DuckDuckGo | `DUCKDUCKGO_HTML=1` (off by default), tried last | Free | Scrapes DuckDuckGo's HTML page, which its terms don't allow, and it answers a burst of searches with a bot check ("bots use DuckDuckGo too"). |
 
 Both settings are read from the server's environment, so set them in its `env` block in `mcp.json` (as above). Set either, both, or neither.
 
@@ -123,7 +123,7 @@ The timings live in `SEARCH_PACING` in `src/utils.ts`.
 
 ### Troubleshooting
 
-- **"Search unavailable"**: every source refused. With DuckDuckGo alone, wait it out (the pause lifts after 10 minutes) or set up SearXNG. With SearXNG, check that it's running (`curl http://127.0.0.1:8888/healthz` answers `OK`) and look at its log for engines reporting a CAPTCHA or being suspended.
+- **"Search unavailable"**: every source refused, or none is set up. Brave answers 429 at its rate limit and 402 when the credit is spent: check the balance in Brave's dashboard. The pause lifts after 10 minutes. With SearXNG, check that it's running (`curl http://127.0.0.1:8888/healthz` answers `OK`) and look at its log for engines reporting a CAPTCHA or being suspended.
 - **"SearXNG refused the JSON format"**: add `json` to `search.formats` in its `settings.yml` and restart it.
 - **"SearXNG at … connect ECONNREFUSED"** (seen only if every source fails): SearXNG isn't running at `SEARXNG_URL`.
 - **"Tavily refused the API key"**: check `TAVILY_API_KEY`.
@@ -137,7 +137,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"research","arguments":{"queries":["latest TypeScript release","TypeScript 6 new features"]}}}' | SEARXNG_URL=http://127.0.0.1:8888 node dist/index.js
 ```
 
-Drop `SEARXNG_URL=…` to try DuckDuckGo alone.
+Swap `SEARXNG_URL=…` for `BRAVE_SEARCH_API_KEY=…` to try Brave.
 
 `npm test` builds and runs the test suite; it makes no network requests.
 

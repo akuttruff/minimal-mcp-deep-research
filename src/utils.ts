@@ -265,14 +265,21 @@ export const BLOCKED_TEXT =
  *   http://127.0.0.1:8888. It asks several engines at once, so one engine
  *   refusing doesn't stop a search.
  * - TAVILY_API_KEY: Tavily's search API (a free key gives 1,000 searches a month).
- * - DuckDuckGo's HTML page, always last: no key, but it answers a burst of
- *   searches with a bot check.
+ * - DUCKDUCKGO_HTML=1: DuckDuckGo's HTML results page, last. Off unless set:
+ *   it scrapes a page DuckDuckGo's terms don't allow automated use of, and it
+ *   answers a burst of searches with a bot check.
  */
 export const searchConfig = {
   braveKey: process.env.BRAVE_SEARCH_API_KEY?.trim() ?? "",
   searxngUrl: process.env.SEARXNG_URL?.trim() ?? "",
   tavilyKey: process.env.TAVILY_API_KEY?.trim() ?? "",
+  duckduckgoHtml: process.env.DUCKDUCKGO_HTML?.trim() === "1",
 };
+
+/** What a search says when no source is set up: worded for the model, as BLOCKED_TEXT is. */
+export const NO_SOURCE_TEXT =
+  "Search unavailable: no search source is set up for this tool (BRAVE_SEARCH_API_KEY or TAVILY_API_KEY), so there are no results. " +
+  "This says nothing about the topic; answer from what you know and say that the web could not be checked.";
 
 /** DuckDuckGo's bot check: status 202 and a page asking to pick the squares with a duck in them. */
 export function isBotCheck(status: number, html: string): boolean {
@@ -319,7 +326,7 @@ function searchSources(): SearchSource[] {
   if (searchConfig.braveKey) sources.push({ name: "brave", search: braveSearch });
   if (searchConfig.tavilyKey) sources.push({ name: "tavily", search: tavilySearch });
   if (searchConfig.searxngUrl) sources.push({ name: "searxng", search: searxngSearch });
-  sources.push({ name: "duckduckgo", search: duckDuckGoSearch });
+  if (searchConfig.duckduckgoHtml) sources.push({ name: "duckduckgo", search: duckDuckGoSearch });
   return sources;
 }
 
@@ -347,6 +354,7 @@ export async function webSearch(query: string): Promise<SearchResults> {
   const cached = searchState.cache.get(key);
   if (cached && Date.now() - cached.at < SEARCH_PACING.cacheMs) return cached.result;
   const sources = searchSources();
+  if (!sources.length) return failed(NO_SOURCE_TEXT);
   if (sources.every((s) => isPaused(s.name))) return blocked();
   const result = await paced(() => searchEach(sources, query));
   if (!result.blocked && !result.failed) searchState.cache.set(key, { at: Date.now(), result });
