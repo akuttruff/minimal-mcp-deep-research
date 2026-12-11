@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   getCurrentDatetime, stripHtml, truncate, wrapAsData, fetchPage, webSearch, deepResearch, instantAnswer, wikipediaSearch,
   resolver, isPrivateAddress, checkPublicUrl, detectBlockedPage, queryTerms, selectPassages, interleave,
-  BLOCKED_TEXT, SEARCH_PACING, isBotCheck, resetSearchState, searchConfig,
+  BLOCKED_TEXT, SEARCH_PACING, isBotCheck, resetSearchState, searchConfig, parseRobots, robotsAllows, resetRobots,
 } from "./utils.js";
 import { DUCKDUCKGO_INSTANT_URL, MAX_CONTENT_LENGTH, MAX_RESEARCH_LENGTH, RESEARCH_FETCH_COUNT, RESEARCH_FETCH_COUNT_MAX, SEARCH_RESULTS_LIMIT } from "./constants.js";
 
@@ -11,6 +11,8 @@ import { DUCKDUCKGO_INSTANT_URL, MAX_CONTENT_LENGTH, MAX_RESEARCH_LENGTH, RESEAR
 const PACING = { ...SEARCH_PACING };
 beforeEach(() => {
   resetSearchState();
+  resetRobots();
+  searchConfig.braveKey = "";
   searchConfig.searxngUrl = "";
   searchConfig.tavilyKey = "";
   SEARCH_PACING.gapMs = 0;
@@ -513,6 +515,7 @@ describe("deepResearch", () => {
   it("fetches at most RESEARCH_FETCH_COUNT pages", async () => {
     let pageFetches = 0;
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("html.duckduckgo.com")) return makeSearchResponse(RESEARCH_FETCH_COUNT + 2);
       pageFetches++;
@@ -531,6 +534,7 @@ describe("deepResearch", () => {
   it("searches all queries in parallel and combines results", async () => {
     let searchCount = 0;
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("html.duckduckgo.com")) {
         searchCount++;
@@ -546,6 +550,7 @@ describe("deepResearch", () => {
   it("deduplicates URLs across multiple queries", async () => {
     let pageFetches = 0;
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("html.duckduckgo.com")) return makeSearchResponse(3);
       pageFetches++;
@@ -559,6 +564,7 @@ describe("deepResearch", () => {
   it("respects a custom fetch_count", async () => {
     let pageFetches = 0;
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("html.duckduckgo.com")) return makeSearchResponse(5);
       pageFetches++;
@@ -571,6 +577,7 @@ describe("deepResearch", () => {
   it("clamps fetch_count to RESEARCH_FETCH_COUNT_MAX", async () => {
     let pageFetches = 0;
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("html.duckduckgo.com")) return makeSearchResponse(RESEARCH_FETCH_COUNT_MAX + 5);
       pageFetches++;
@@ -583,6 +590,7 @@ describe("deepResearch", () => {
   it("clamps fetch_count to minimum of 1", async () => {
     let pageFetches = 0;
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("html.duckduckgo.com")) return makeSearchResponse(3);
       pageFetches++;
@@ -595,6 +603,7 @@ describe("deepResearch", () => {
   it("reads every requested page and trims each to fit the output budget", async () => {
     const largeContent = "x".repeat(MAX_CONTENT_LENGTH);
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("html.duckduckgo.com")) return makeSearchResponse(RESEARCH_FETCH_COUNT_MAX);
       return new Response(`<p>${largeContent}</p>`, {
@@ -612,6 +621,7 @@ describe("deepResearch", () => {
     const fetched: string[] = [];
     let searches = 0;
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("html.duckduckgo.com")) return makeSearchResponse(3, `q${++searches}-`);
       fetched.push(url);
@@ -625,6 +635,7 @@ describe("deepResearch", () => {
 
   it("skips bot walls and near-empty pages, reading the next result instead", async () => {
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("html.duckduckgo.com")) return makeSearchResponse(5);
       if (url.endsWith("/1")) return new Response("<h1>Checking your browser...</h1>", { status: 200, headers: { "content-type": "text/html" } });
@@ -650,6 +661,7 @@ describe("deepResearch", () => {
     const fetched: string[] = [];
     mock.method(resolver, "lookup", async (host: string) => (host === "evil.example" ? ["192.168.1.1"] : ["93.184.216.34"]));
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("html.duckduckgo.com")) {
         return new Response(makeDDGHtml([
@@ -849,6 +861,7 @@ describe("wikipediaSearch", () => {
   it("returns article summaries for matching results", async () => {
     let searchDone = false;
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (!searchDone) {
         searchDone = true;
         return makeSearchResponse(["Quantum computing"]);
@@ -863,6 +876,7 @@ describe("wikipediaSearch", () => {
   it("includes a link to the Wikipedia article", async () => {
     let searchDone = false;
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (!searchDone) {
         searchDone = true;
         return makeSearchResponse(["Quantum computing"]);
@@ -903,6 +917,7 @@ describe("wikipediaSearch", () => {
   it("separates multiple articles with a divider", async () => {
     let searchDone = false;
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (!searchDone) {
         searchDone = true;
         return makeSearchResponse(["Article A", "Article B"]);
@@ -977,10 +992,11 @@ describe("fetchPage network safety", () => {
   });
 
   it("checks every redirect hop, refusing one into the local network", async () => {
-    const fetchMock = mock.method(globalThis, "fetch", async () =>
+    const fetchMock = mock.method(globalThis, "fetch", async (_url: string) =>
       new Response(null, { status: 302, headers: { location: "http://192.168.1.1/admin" } }));
     assert.match(await fetchPage("https://example.com/"), /Refusing/);
-    assert.equal(fetchMock.mock.callCount(), 1);
+    // The page and its robots.txt each asked once, and the local address never.
+    assert.deepEqual(fetchMock.mock.calls.map((c) => c.arguments[0]), ["https://example.com/robots.txt", "https://example.com/"]);
   });
 
   it("follows a public redirect", async () => {
@@ -1146,6 +1162,7 @@ describe("search sources", () => {
     searchConfig.searxngUrl = SEARXNG + "/";
     const urls: string[] = [];
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       urls.push(url);
       return json({
         results: [
@@ -1177,6 +1194,7 @@ describe("search sources", () => {
   it("falls back to DuckDuckGo when SearXNG is down", async () => {
     searchConfig.searxngUrl = SEARXNG;
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(SEARXNG)) throw new TypeError("fetch failed", { cause: new Error("connect ECONNREFUSED") });
       return ddgPage();
     });
@@ -1188,6 +1206,7 @@ describe("search sources", () => {
     searchConfig.searxngUrl = SEARXNG;
     const asked: string[] = [];
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       asked.push(url.startsWith(SEARXNG) ? "searxng" : "ddg");
       return url.startsWith(SEARXNG) ? json({ results: [], unresponsive_engines: [["google", "CAPTCHA"]] }) : ddgPage();
     });
@@ -1218,13 +1237,53 @@ describe("search sources", () => {
     assert.ok(result.text.includes("JSON format"));
   });
 
-  it("asks Tavily with the key, after SearXNG and before DuckDuckGo", async () => {
+  it("asks Brave's API first, with its key, and says Brave answered", async () => {
+    searchConfig.braveKey = "brave-test";
+    searchConfig.tavilyKey = "tvly-test";
+    searchConfig.searxngUrl = SEARXNG;
+    const asked: string[] = [];
+    let token = "";
+    mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
+      if (url.startsWith("https://api.search.brave.com/res/v1/web/search?q=the%20question&count=")) {
+        asked.push("brave");
+        token = new Headers(init?.headers).get("x-subscription-token") ?? "";
+        return json({ web: { results: [{ title: "B <strong>one</strong>", url: "https://b.example/", description: "brave <strong>says</strong>" }] } });
+      }
+      asked.push(url);
+      return ddgPage();
+    });
+    const result = await webSearch("the question");
+    assert.deepEqual(asked, ["brave"]);
+    assert.equal(token, "brave-test");
+    assert.equal(result.source, "brave");
+    assert.match(result.text, /\[1\] B one\n {4}URL: https:\/\/b\.example\/\n {4}brave says/);
+  });
+
+  it("moves on from Brave when its credit or rate limit refuses, and pauses it", async () => {
+    searchConfig.braveKey = "brave-test";
+    searchConfig.tavilyKey = "tvly-test";
+    const asked: string[] = [];
+    mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
+      if (url.includes("api.search.brave.com")) { asked.push("brave"); return new Response("", { status: 429 }); }
+      if (url.includes("api.tavily.com")) { asked.push("tavily"); return json({ results: [{ title: "T", url: "https://t.example/", content: "t" }] }); }
+      asked.push("ddg");
+      return ddgPage();
+    });
+    assert.equal((await webSearch("first")).source, "tavily");
+    assert.equal((await webSearch("second")).source, "tavily");
+    assert.deepEqual(asked, ["brave", "tavily", "tavily"]);
+  });
+
+  it("asks Tavily with the key, before SearXNG and DuckDuckGo", async () => {
     searchConfig.searxngUrl = SEARXNG;
     searchConfig.tavilyKey = "tvly-test";
     const asked: string[] = [];
     let auth = "";
     let body: { query?: string } = {};
     mock.method(globalThis, "fetch", async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       if (url.startsWith(SEARXNG)) {
         asked.push("searxng");
         return new Response("", { status: 502 });
@@ -1239,7 +1298,7 @@ describe("search sources", () => {
       return ddgPage();
     });
     const result = await webSearch("the question");
-    assert.deepEqual(asked, ["searxng", "tavily"]);
+    assert.deepEqual(asked, ["tavily"]);
     assert.equal(auth, "Bearer tvly-test");
     assert.equal(body.query, "the question");
     assert.deepEqual(result.urls, ["https://t.example/"]);
@@ -1249,6 +1308,7 @@ describe("search sources", () => {
     searchConfig.tavilyKey = "tvly-test";
     const asked: string[] = [];
     mock.method(globalThis, "fetch", async (url: string) => {
+      if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
       asked.push(url.includes("api.tavily.com") ? "tavily" : "ddg");
       return url.includes("api.tavily.com") ? new Response("", { status: 432 }) : ddgPage();
     });
@@ -1263,5 +1323,71 @@ describe("search sources", () => {
       url.includes("api.tavily.com") ? new Response("", { status: 401 }) : new Response("", { status: 500 })
     );
     assert.ok((await webSearch("q")).text.includes("TAVILY_API_KEY"));
+  });
+});
+
+describe("robots.txt", () => {
+  beforeEach(() => {
+    mock.restoreAll();
+    stubPublicDns();
+  });
+
+  const ROBOTS = [
+    "User-agent: SomeOtherBot",
+    "Disallow: /",
+    "",
+    "User-agent: *",
+    "Disallow: /private/",
+    "Allow: /private/open$",
+    "Disallow: /*.pdf$",
+    "Disallow:",
+  ].join("\n");
+
+  it("uses the * group when no group names this tool, with the longest rule winning", () => {
+    const rules = parseRobots(ROBOTS);
+    assert.equal(robotsAllows(rules, "/"), true);
+    assert.equal(robotsAllows(rules, "/private/x"), false);
+    assert.equal(robotsAllows(rules, "/private/open"), true);
+    assert.equal(robotsAllows(rules, "/private/open/more"), false);
+    assert.equal(robotsAllows(rules, "/files/a.pdf"), false);
+    assert.equal(robotsAllows(rules, "/files/a.pdf?x=1"), true);
+  });
+
+  it("uses the group that names this tool over the * group", () => {
+    const rules = parseRobots("User-agent: *\nDisallow:\n\nUser-agent: minimal-mcp-deep-research\nDisallow: /");
+    assert.equal(robotsAllows(rules, "/anything"), false);
+  });
+
+  it("doesn't fetch a page robots.txt disallows, and says why", async () => {
+    const fetched: string[] = [];
+    mock.method(globalThis, "fetch", async (url: string) => {
+      fetched.push(url);
+      if (url.endsWith("/robots.txt")) return new Response("User-agent: *\nDisallow: /members/", { headers: { "content-type": "text/plain" } });
+      return new Response("<p>hello there, a page</p>", { headers: { "content-type": "text/html" } });
+    });
+    assert.match(await fetchPage("https://site.example/members/area"), /robots\.txt asks tools like this one not to fetch it/);
+    assert.match(await fetchPage("https://site.example/open"), /hello there/);
+    // robots.txt is asked once per site.
+    assert.deepEqual(fetched, ["https://site.example/robots.txt", "https://site.example/open"]);
+  });
+
+  it("fetches when a site has no robots.txt, and not when robots.txt gives a server error", async () => {
+    mock.method(globalThis, "fetch", async (url: string) => {
+      if (url === "https://none.example/robots.txt") return new Response("", { status: 404 });
+      if (url === "https://down.example/robots.txt") return new Response("", { status: 503 });
+      return new Response("<p>the page itself</p>", { headers: { "content-type": "text/html" } });
+    });
+    assert.match(await fetchPage("https://none.example/a"), /the page itself/);
+    assert.match(await fetchPage("https://down.example/a"), /couldn't be read/);
+  });
+
+  it("sends a User-Agent that names the tool and its owner", async () => {
+    let agent = "";
+    mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+      agent = new Headers(init?.headers).get("user-agent") ?? "";
+      return new Response("", { status: 404 });
+    });
+    await fetchPage("https://ua.example/");
+    assert.equal(agent, "minimal-mcp-deep-research/1.0 (https://github.com/akuttruff)");
   });
 });

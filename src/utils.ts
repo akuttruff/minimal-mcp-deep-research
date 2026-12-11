@@ -1,6 +1,7 @@
 import { lookup as dnsLookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import {
+  BRAVE_SEARCH_URL,
   DUCKDUCKGO_INSTANT_URL,
   DUCKDUCKGO_SEARCH_URL,
   FETCH_TIMEOUT_MS,
@@ -15,6 +16,7 @@ import {
   TAVILY_SEARCH_URL,
   USER_AGENT,
   WIKIPEDIA_SEARCH_URL,
+  ROBOTS_TOKEN,
   WIKIPEDIA_SUMMARY_URL,
 } from "./constants.js";
 
@@ -237,6 +239,8 @@ export interface SearchResults {
   blocked?: boolean;
   /** This source couldn't be asked (down, an error status, a bad key): try the next one. */
   failed?: boolean;
+  /** Which source answered, for the result's last line. */
+  source?: string;
 }
 
 /**
@@ -254,6 +258,9 @@ export const BLOCKED_TEXT =
  * Where searches go, in order; each one that is set is tried until one
  * answers. Read from the environment (the MCP client's config):
  *
+ * - BRAVE_SEARCH_API_KEY: Brave's Search API (official; prepaid, with $5 of
+ *   free credit a month). Its terms allow only transient storage of results,
+ *   which the 10-minute cache below is.
  * - SEARXNG_URL: a SearXNG instance with its JSON format turned on, e.g.
  *   http://127.0.0.1:8888. It asks several engines at once, so one engine
  *   refusing doesn't stop a search.
@@ -262,6 +269,7 @@ export const BLOCKED_TEXT =
  *   searches with a bot check.
  */
 export const searchConfig = {
+  braveKey: process.env.BRAVE_SEARCH_API_KEY?.trim() ?? "",
   searxngUrl: process.env.SEARXNG_URL?.trim() ?? "",
   tavilyKey: process.env.TAVILY_API_KEY?.trim() ?? "",
 };
@@ -307,8 +315,10 @@ interface SearchSource {
 /** The sources set up in searchConfig, in the order they're tried. */
 function searchSources(): SearchSource[] {
   const sources: SearchSource[] = [];
-  if (searchConfig.searxngUrl) sources.push({ name: "searxng", search: searxngSearch });
+  // Official APIs first.
+  if (searchConfig.braveKey) sources.push({ name: "brave", search: braveSearch });
   if (searchConfig.tavilyKey) sources.push({ name: "tavily", search: tavilySearch });
+  if (searchConfig.searxngUrl) sources.push({ name: "searxng", search: searxngSearch });
   sources.push({ name: "duckduckgo", search: duckDuckGoSearch });
   return sources;
 }
@@ -359,7 +369,7 @@ async function searchEach(sources: SearchSource[], query: string): Promise<Searc
     } else if (result.failed) {
       failure ??= result;
     } else {
-      return result;
+      return { ...result, source: source.name };
     }
   }
   // A refusal says more than an error does (the model should stop retrying).
@@ -426,6 +436,36 @@ async function searxngSearch(query: string): Promise<SearchResults> {
     title: stripHtml((r.title ?? "").replace(/<\/?b>/gi, "")),
     url: r.url ?? "",
     snippet: shorten(stripHtml((r.content ?? "").replace(/<\/?b>/gi, ""))),
+  })));
+}
+
+/** Brave's Search API. 429 is its rate or credit limit, 402 a spent balance: refusals, not errors. */
+async function braveSearch(query: string): Promise<SearchResults> {
+  const url = `${BRAVE_SEARCH_URL}?q=${encodeURIComponent(query)}&count=${SEARCH_RESULTS_LIMIT}`;
+  let response: Response;
+  try {
+    response = await fetch(url, {
+      headers: { "User-Agent": USER_AGENT, Accept: "application/json", "X-Subscription-Token": searchConfig.braveKey },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+  } catch (error) {
+    return failed(`Search failed: Brave ${describeError(error)}`);
+  }
+  if (response.status === 429 || response.status === 402) return blocked();
+  if (response.status === 401 || response.status === 403) return failed("Search failed: Brave refused the API key (BRAVE_SEARCH_API_KEY).");
+  if (!response.ok) return failed(`Search failed: Brave answered with status ${response.status}`);
+  let data: { web?: { results?: Array<{ title?: string; url?: string; description?: string }> } };
+  try {
+    data = (await response.json()) as typeof data;
+  } catch {
+    return failed("Search failed: Brave sent something that isn't JSON.");
+  }
+  // Brave bolds the matched words in descriptions.
+  const plain = (t: string): string => t.replace(/<\/?strong>/g, "");
+  return listResults((data.web?.results ?? []).map((r) => ({
+    title: plain(r.title ?? ""),
+    url: r.url ?? "",
+    snippet: shorten(plain(r.description ?? "")),
   })));
 }
 
@@ -682,8 +722,93 @@ export function detectBlockedPage(text: string): string | null {
   return null;
 }
 
+// --- robots.txt (RFC 9309) ---
+
+interface RobotsRule { allow: boolean; pattern: string }
+
+/** Per origin, for an hour: the rules that apply to this tool, or null for "fetch nothing". */
+const robotsCache = new Map<string, { at: number; rules: RobotsRule[] | null }>();
+const ROBOTS_CACHE_MS = 60 * 60_000;
+
+/** Forget what robots.txt files said (for tests). */
+export function resetRobots(): void {
+  robotsCache.clear();
+}
+
+/** The rules in `text` for this tool: its own group if one names it, else the "*" group. */
+export function parseRobots(text: string, token = ROBOTS_TOKEN): RobotsRule[] {
+  const groups: { agents: string[]; rules: RobotsRule[] }[] = [];
+  let current: { agents: string[]; rules: RobotsRule[] } | null = null;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.replace(/#.*/, "").trim();
+    const m = /^([A-Za-z-]+)\s*:\s*(.*)$/.exec(line);
+    if (!m) continue;
+    const field = m[1]!.toLowerCase();
+    const value = m[2]!.trim();
+    if (field === "user-agent") {
+      // Consecutive user-agent lines share one group.
+      if (!current || current.rules.length) groups.push(current = { agents: [], rules: [] });
+      current.agents.push(value.toLowerCase());
+    } else if ((field === "allow" || field === "disallow") && current) {
+      // An empty Disallow allows everything: no rule.
+      if (value) current.rules.push({ allow: field === "allow", pattern: value });
+    }
+  }
+  const mine = groups.filter((g) => g.agents.some((a) => a !== "*" && token.toLowerCase().startsWith(a)));
+  const chosen = mine.length ? mine : groups.filter((g) => g.agents.includes("*"));
+  return chosen.flatMap((g) => g.rules);
+}
+
+const ruleMatches = (pattern: string, path: string): boolean => {
+  const anchored = pattern.endsWith("$");
+  const body = (anchored ? pattern.slice(0, -1) : pattern).split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*");
+  return new RegExp(`^${body}${anchored ? "$" : ""}`).test(path);
+};
+
+/** Whether `rules` let this tool fetch `path`: the longest matching rule wins, and Allow wins a tie. */
+export function robotsAllows(rules: RobotsRule[] | null, path: string): boolean {
+  if (rules === null) return false;
+  let best: RobotsRule | null = null;
+  for (const rule of rules) {
+    if (!ruleMatches(rule.pattern, path)) continue;
+    if (!best || rule.pattern.length > best.pattern.length || (rule.pattern.length === best.pattern.length && rule.allow)) best = rule;
+  }
+  return best ? best.allow : true;
+}
+
+/** The site's robots.txt rules for this tool. No file (4xx) allows everything; a server error allows nothing, as RFC 9309 says. */
+async function robotsFor(origin: string): Promise<RobotsRule[] | null> {
+  const cached = robotsCache.get(origin);
+  if (cached && Date.now() - cached.at < ROBOTS_CACHE_MS) return cached.rules;
+  let rules: RobotsRule[] | null;
+  try {
+    const response = await safeFetch(`${origin}/robots.txt`);
+    if (typeof response === "string") rules = [];
+    else if (response.ok) rules = parseRobots((await response.text()).slice(0, 500_000));
+    else rules = response.status >= 500 ? null : [];
+  } catch {
+    // Unreachable (refused, timed out): the page fetch that follows reports why. Not remembered.
+    return [];
+  }
+  robotsCache.set(origin, { at: Date.now(), rules });
+  return rules;
+}
+
 export async function readPage(url: string): Promise<PageResult> {
   try {
+    let target: URL | null = null;
+    try { target = new URL(url); } catch { /* safeFetch says why */ }
+    if (target && /^https?:$/.test(target.protocol)) {
+      const rules = await robotsFor(target.origin);
+      if (!robotsAllows(rules, `${target.pathname}${target.search}`)) {
+        return {
+          ok: false,
+          text: rules === null
+            ? "Page not fetched: the site's robots.txt couldn't be read (a server error), so it is treated as asking tools not to fetch."
+            : "Page not fetched: the site's robots.txt asks tools like this one not to fetch it. Use the search snippet, or another source.",
+        };
+      }
+    }
     const response = await safeFetch(url);
     if (typeof response === "string") return { ok: false, text: response };
 

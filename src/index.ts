@@ -104,9 +104,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           isError: true,
         };
       }
-      const { text } = await webSearch(query);
+      const { text, source } = await webSearch(query);
       return {
-        content: [{ type: "text" as const, text: wrapAsData("web_search", text) }],
+        content: [{ type: "text" as const, text: wrapAsData("web_search", source ? `${text}\n\n(Search source: ${source})` : text) }],
       };
     }
 
