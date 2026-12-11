@@ -1,11 +1,11 @@
 import { describe, it, mock, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import {
-  getCurrentDatetime, stripHtml, truncate, wrapAsData, fetchPage, webSearch, deepResearch, instantAnswer, wikipediaSearch,
+  getCurrentDatetime, stripHtml, truncate, wrapAsData, fetchPage, webSearch, deepResearch, wikipediaSearch,
   resolver, isPrivateAddress, checkPublicUrl, detectBlockedPage, queryTerms, selectPassages, interleave,
   BLOCKED_TEXT, NO_SOURCE_TEXT, SEARCH_PACING, resetSearchState, searchConfig, parseRobots, robotsAllows, resetRobots,
 } from "./utils.js";
-import { DUCKDUCKGO_INSTANT_URL, MAX_CONTENT_LENGTH, MAX_RESEARCH_LENGTH, RESEARCH_FETCH_COUNT, RESEARCH_FETCH_COUNT_MAX, SEARCH_RESULTS_LIMIT } from "./constants.js";
+import { MAX_CONTENT_LENGTH, MAX_RESEARCH_LENGTH, RESEARCH_FETCH_COUNT, RESEARCH_FETCH_COUNT_MAX, SEARCH_RESULTS_LIMIT } from "./constants.js";
 
 // Each test starts with no cache, no pause, no pacing between searches, and Brave as the only source.
 const PACING = { ...SEARCH_PACING };
@@ -423,20 +423,6 @@ describe("deepResearch", () => {
     stubPublicDns();
   });
 
-  const makeInstantResponse = (abstract = "") =>
-    new Response(
-      JSON.stringify({
-        Heading: abstract ? "Test" : "",
-        Abstract: abstract,
-        AbstractSource: abstract ? "Wikipedia" : "",
-        AbstractURL: abstract ? "https://en.wikipedia.org/wiki/Test" : "",
-        Answer: "",
-        Definition: "",
-        RelatedTopics: [],
-      }),
-      { status: 200, headers: { "content-type": "application/json" } }
-    );
-
   const makeSearchResponse = (count: number, prefix = "") =>
     new Response(
       makeBraveJson(
@@ -457,13 +443,10 @@ describe("deepResearch", () => {
     });
 
   // Routes fetch calls to the right mock response based on URL
-  const makeRouter = (opts: { instantAbstract?: string; searchCount?: number; searchPrefix?: string } = {}) => {
-    const { instantAbstract = "", searchCount = 3, searchPrefix = "" } = opts;
+  const makeRouter = (opts: { searchCount?: number; searchPrefix?: string } = {}) => {
+    const { searchCount = 3, searchPrefix = "" } = opts;
     let searchesDone = 0;
     return async (url: string) => {
-      if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) {
-        return makeInstantResponse(instantAbstract);
-      }
       if (url.includes("api.search.brave.com")) {
         searchesDone++;
         return makeSearchResponse(searchCount, searchPrefix);
@@ -479,19 +462,6 @@ describe("deepResearch", () => {
     assert.ok(result.includes("## Page Contents"));
   });
 
-  it("includes an ## Instant Answer section when one is available", async () => {
-    mock.method(globalThis, "fetch", makeRouter({ instantAbstract: "A test abstract." }));
-    const result = await deepResearch(["test query"]);
-    assert.ok(result.includes("## Instant Answer"));
-    assert.ok(result.includes("A test abstract."));
-  });
-
-  it("omits ## Instant Answer when none is available", async () => {
-    mock.method(globalThis, "fetch", makeRouter());
-    const result = await deepResearch(["test query"]);
-    assert.ok(!result.includes("## Instant Answer"));
-  });
-
   it("includes search snippets in the output", async () => {
     mock.method(globalThis, "fetch", makeRouter());
     const result = await deepResearch(["test query"]);
@@ -503,7 +473,6 @@ describe("deepResearch", () => {
     let pageFetches = 0;
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("api.search.brave.com")) return makeSearchResponse(RESEARCH_FETCH_COUNT + 2);
       pageFetches++;
       return makePageResponse(url);
@@ -522,7 +491,6 @@ describe("deepResearch", () => {
     let searchCount = 0;
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("api.search.brave.com")) {
         searchCount++;
         return makeSearchResponse(2, searchCount === 1 ? "a" : "b");
@@ -538,7 +506,6 @@ describe("deepResearch", () => {
     let pageFetches = 0;
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("api.search.brave.com")) return makeSearchResponse(3);
       pageFetches++;
       return makePageResponse(url);
@@ -552,7 +519,6 @@ describe("deepResearch", () => {
     let pageFetches = 0;
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("api.search.brave.com")) return makeSearchResponse(5);
       pageFetches++;
       return makePageResponse(url);
@@ -565,7 +531,6 @@ describe("deepResearch", () => {
     let pageFetches = 0;
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("api.search.brave.com")) return makeSearchResponse(RESEARCH_FETCH_COUNT_MAX + 5);
       pageFetches++;
       return makePageResponse(url);
@@ -578,7 +543,6 @@ describe("deepResearch", () => {
     let pageFetches = 0;
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("api.search.brave.com")) return makeSearchResponse(3);
       pageFetches++;
       return makePageResponse(url);
@@ -591,7 +555,6 @@ describe("deepResearch", () => {
     const largeContent = "x".repeat(MAX_CONTENT_LENGTH);
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("api.search.brave.com")) return makeSearchResponse(RESEARCH_FETCH_COUNT_MAX);
       return new Response(`<p>${largeContent}</p>`, {
         status: 200,
@@ -609,7 +572,6 @@ describe("deepResearch", () => {
     let searches = 0;
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("api.search.brave.com")) return makeSearchResponse(3, `q${++searches}-`);
       fetched.push(url);
       return makePageResponse(url);
@@ -623,7 +585,6 @@ describe("deepResearch", () => {
   it("skips bot walls and near-empty pages, reading the next result instead", async () => {
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("api.search.brave.com")) return makeSearchResponse(5);
       if (url.endsWith("/1")) return new Response("<h1>Checking your browser...</h1>", { status: 200, headers: { "content-type": "text/html" } });
       if (url.endsWith("/2")) return new Response("<p>Hi</p>", { status: 200, headers: { "content-type": "text/html" } });
@@ -649,7 +610,6 @@ describe("deepResearch", () => {
     mock.method(resolver, "lookup", async (host: string) => (host === "evil.example" ? ["192.168.1.1"] : ["93.184.216.34"]));
     mock.method(globalThis, "fetch", async (url: string) => {
       if (String(url).endsWith("/robots.txt")) return new Response("", { status: 404 });
-      if (url.startsWith(DUCKDUCKGO_INSTANT_URL)) return makeInstantResponse();
       if (url.includes("api.search.brave.com")) {
         return new Response(makeBraveJson([
           { url: "https://evil.example/", title: "Evil", snippet: "s" },
@@ -662,159 +622,6 @@ describe("deepResearch", () => {
     const result = await deepResearch(["q"], 1);
     assert.deepEqual(fetched, ["https://example.com/ok"]);
     assert.match(result, /evil\.example\/ — Refusing/);
-  });
-});
-
-// --- instantAnswer ---
-
-describe("instantAnswer", () => {
-  beforeEach(() => {
-    mock.restoreAll();
-  });
-
-  const makeDdgResponse = (data: object) =>
-    new Response(JSON.stringify(data), {
-      status: 200,
-      headers: { "content-type": "application/json" },
-    });
-
-  it("returns the abstract when available", async () => {
-    mock.method(globalThis, "fetch", async () =>
-      makeDdgResponse({
-        Heading: "Python",
-        Abstract: "Python is a high-level programming language.",
-        AbstractSource: "Wikipedia",
-        AbstractURL: "https://en.wikipedia.org/wiki/Python",
-        Answer: "",
-        Definition: "",
-        RelatedTopics: [],
-      })
-    );
-    const result = await instantAnswer("Python");
-    assert.ok(result.includes("Python is a high-level programming language."));
-    assert.ok(result.includes("Wikipedia"));
-  });
-
-  it("returns the answer when abstract is empty", async () => {
-    mock.method(globalThis, "fetch", async () =>
-      makeDdgResponse({
-        Heading: "",
-        Abstract: "",
-        AbstractSource: "",
-        AbstractURL: "",
-        Answer: "42",
-        Definition: "",
-        RelatedTopics: [],
-      })
-    );
-    const result = await instantAnswer("meaning of life");
-    assert.ok(result.includes("42"));
-  });
-
-  it("returns the definition when abstract and answer are empty", async () => {
-    mock.method(globalThis, "fetch", async () =>
-      makeDdgResponse({
-        Heading: "",
-        Abstract: "",
-        AbstractSource: "",
-        AbstractURL: "",
-        Answer: "",
-        Definition: "A definition of the term.",
-        DefinitionSource: "Merriam-Webster",
-        DefinitionURL: "https://merriam-webster.com/",
-        RelatedTopics: [],
-      })
-    );
-    const result = await instantAnswer("some term");
-    assert.ok(result.includes("A definition of the term."));
-    assert.ok(result.includes("Merriam-Webster"));
-  });
-
-  it("includes infobox content when present", async () => {
-    mock.method(globalThis, "fetch", async () =>
-      makeDdgResponse({
-        Heading: "Paris",
-        Abstract: "Capital of France.",
-        AbstractSource: "Wikipedia",
-        AbstractURL: "https://en.wikipedia.org/wiki/Paris",
-        Answer: "",
-        Definition: "",
-        RelatedTopics: [],
-        Infobox: {
-          content: [
-            { label: "Country", value: "France" },
-            { label: "Population", value: "2,161,000" },
-          ],
-        },
-      })
-    );
-    const result = await instantAnswer("Paris");
-    assert.ok(result.includes("**Country**: France"));
-    assert.ok(result.includes("**Population**: 2,161,000"));
-  });
-
-  it("includes related topics when present", async () => {
-    mock.method(globalThis, "fetch", async () =>
-      makeDdgResponse({
-        Heading: "Python",
-        Abstract: "A programming language.",
-        AbstractSource: "Wikipedia",
-        AbstractURL: "https://en.wikipedia.org/wiki/Python",
-        Answer: "",
-        Definition: "",
-        RelatedTopics: [
-          { Text: "Python 3", FirstURL: "https://duckduckgo.com/Python_3" },
-        ],
-      })
-    );
-    const result = await instantAnswer("Python");
-    assert.ok(result.includes("Python 3"));
-  });
-
-  it("returns empty string when all fields are empty", async () => {
-    mock.method(globalThis, "fetch", async () =>
-      makeDdgResponse({
-        Heading: "",
-        Abstract: "",
-        AbstractSource: "",
-        AbstractURL: "",
-        Answer: "",
-        Definition: "",
-        RelatedTopics: [],
-      })
-    );
-    const result = await instantAnswer("xyzzy123obscure");
-    assert.equal(result, "");
-  });
-
-  it("returns empty string on non-ok response", async () => {
-    mock.method(globalThis, "fetch", async () => new Response(null, { status: 503 }));
-    const result = await instantAnswer("test");
-    assert.equal(result, "");
-  });
-
-  it("returns empty string on network error", async () => {
-    mock.method(globalThis, "fetch", async () => { throw new Error("network failure"); });
-    const result = await instantAnswer("test");
-    assert.equal(result, "");
-  });
-
-  it("returns empty string on timeout", async () => {
-    mock.method(globalThis, "fetch", async () => {
-      const error = new Error("timed out");
-      error.name = "TimeoutError";
-      throw error;
-    });
-    const result = await instantAnswer("test");
-    assert.equal(result, "");
-  });
-
-  it("returns empty string on malformed JSON response", async () => {
-    mock.method(globalThis, "fetch", async () =>
-      new Response("not json", { status: 200, headers: { "content-type": "text/html" } })
-    );
-    const result = await instantAnswer("test");
-    assert.equal(result, "");
   });
 });
 

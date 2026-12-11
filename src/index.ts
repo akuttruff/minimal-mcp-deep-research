@@ -4,7 +4,7 @@ import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { getCurrentDatetime, deepResearch, fetchPage, instantAnswer, webSearch, wikipediaSearch, wrapAsData } from "./utils.js";
+import { getCurrentDatetime, deepResearch, fetchPage, webSearch, wikipediaSearch, wrapAsData } from "./utils.js";
 import { SERVER_NAME, SERVER_VERSION, TOOLS } from "./constants.js";
 
 // --- Server setup ---
@@ -47,26 +47,6 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const result = await deepResearch(queries, fetchCount);
       return {
         content: [{ type: "text" as const, text: wrapAsData("research", result) }],
-      };
-    }
-
-    case "instant_answer": {
-      const rawQ = (args as Record<string, unknown>)?.query;
-      const rawQs = (args as Record<string, unknown>)?.queries;
-      const query = typeof rawQ === "string" && rawQ.trim() !== ""
-        ? rawQ
-        : Array.isArray(rawQs) && typeof rawQs[0] === "string" && rawQs[0].trim() !== ""
-          ? rawQs[0]
-          : "";
-      if (!query) {
-        return {
-          content: [{ type: "text" as const, text: "Missing or empty 'query' parameter." }],
-          isError: true,
-        };
-      }
-      const result = await instantAnswer(query);
-      return {
-        content: [{ type: "text" as const, text: wrapAsData("instant_answer", result || "No instant answer available for this query.") }],
       };
     }
 
