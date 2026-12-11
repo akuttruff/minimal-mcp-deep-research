@@ -102,6 +102,7 @@ The timings live in `SEARCH_PACING` in `src/utils.ts`.
 - **"Search unavailable: the search services are refusing searches for now"**: every source refused. Brave answers 429 at its rate limit and 402 when the credit is spent; check the balance in Brave's dashboard. The pause lifts after 10 minutes.
 - **"Brave refused the API key"** or **"Tavily refused the API key"**: check the key in `env`.
 - **"Page not fetched: the site's robots.txt asks tools like this one not to fetch it"**: working as intended. The model can use the search snippet or another source.
+- **"Page has no text without JavaScript"**: the site is an app built in the browser (React, Vue and the like), and its HTML is an empty shell until scripts run. This server doesn't run a browser, so it can't read such pages. A site can fix this for every reader, search engines included, by rendering its pages to HTML when it's built (prerendering).
 - **Every search and page fetch fails with `ERR_ACCESS_DENIED`**: the server runs under `--permission` on Node 25 or newer without `--allow-net`. Add it (see [Setup](#connect-to-lm-studio)).
 - **Changes don't take effect**: toggle `mcp/deep-research` off and on in LM Studio.
 

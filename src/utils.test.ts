@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import {
   getCurrentDatetime, stripHtml, truncate, wrapAsData, fetchPage, webSearch, deepResearch, wikipediaSearch,
   resolver, isPrivateAddress, checkPublicUrl, detectBlockedPage, queryTerms, selectPassages, interleave,
-  BLOCKED_TEXT, NO_SOURCE_TEXT, SEARCH_PACING, resetSearchState, searchConfig, parseRobots, robotsAllows, resetRobots, readCapped, transport, pinnedFetch, removeHidden, hidesElement, removeInvisible,
+  BLOCKED_TEXT, NO_SOURCE_TEXT, SEARCH_PACING, resetSearchState, searchConfig, parseRobots, robotsAllows, resetRobots, readCapped, SCRIPT_ONLY_PAGE, transport, pinnedFetch, removeHidden, hidesElement, removeInvisible,
 } from "./utils.js";
 import { MAX_CONTENT_LENGTH, MAX_RESEARCH_LENGTH, RESEARCH_FETCH_COUNT, RESEARCH_FETCH_COUNT_MAX, SEARCH_RESULTS_LIMIT } from "./constants.js";
 
@@ -1254,5 +1254,26 @@ describe("pinned connections", () => {
     await fetchPage("https://checked.example/a");
     assert.deepEqual(used, ["93.184.216.34", "93.184.216.34"]); // robots.txt, then the page
     mock.restoreAll();
+  });
+});
+
+describe("pages with no text", () => {
+  beforeEach(() => {
+    mock.restoreAll();
+    stubPublicDns();
+  });
+
+  it("says a page built by JavaScript can't be read, instead of returning nothing", async () => {
+    mock.method(globalThis, "fetch", async (url: string) => String(url).endsWith("/robots.txt")
+      ? new Response("", { status: 404 })
+      : new Response('<html><head><title>Me</title><script type="module" src="/app.js"></script></head><body><div id="root"></div></body></html>', { headers: { "content-type": "text/html" } }));
+    assert.equal(await fetchPage("https://spa.example/"), SCRIPT_ONLY_PAGE);
+  });
+
+  it("says when a plain page is empty", async () => {
+    mock.method(globalThis, "fetch", async (url: string) => String(url).endsWith("/robots.txt")
+      ? new Response("", { status: 404 })
+      : new Response("<html><body>   </body></html>", { headers: { "content-type": "text/html" } }));
+    assert.equal(await fetchPage("https://empty.example/"), "Page has no readable text.");
   });
 });

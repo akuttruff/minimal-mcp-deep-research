@@ -680,6 +680,12 @@ const BLOCKED_PATTERN =
   /checking your browser|just a moment\.\.\.|verify (that )?you are (a )?human|are you a robot|enable javascript and cookies|attention required|access denied|request blocked|unusual traffic|captcha/i;
 const BLOCKED_MAX_LENGTH = 3_000;
 
+/** What a page built entirely by JavaScript (a React or Vue app, say) gives: its HTML is an empty shell. */
+export const SCRIPT_ONLY_PAGE =
+  "Page has no text without JavaScript: it is built in the browser by a script (an app made with React or similar), " +
+  "and this tool reads only the HTML the server sends, which here is an empty shell. Its content can't be read this way; " +
+  "say so, and use a search result's snippet or another copy of the content if there is one.";
+
 export function detectBlockedPage(text: string): string | null {
   if (text.length < BLOCKED_MAX_LENGTH && BLOCKED_PATTERN.test(text)) {
     return "Page unavailable: blocked by a bot check or access wall.";
@@ -811,7 +817,12 @@ export async function readPage(url: string): Promise<PageResult> {
       return { ok: false, text: `Unsupported content type: ${contentType}. Only text and JSON are supported.` };
     }
 
-    const text = stripHtml(await readCapped(response, MAX_PAGE_BYTES));
+    const html = await readCapped(response, MAX_PAGE_BYTES);
+    const text = stripHtml(html);
+    if (!text.trim()) {
+      // An empty result reads to a model as "nothing here"; say why there's nothing.
+      return { ok: false, text: /<script\b/i.test(html) ? SCRIPT_ONLY_PAGE : "Page has no readable text." };
+    }
     const blocked = detectBlockedPage(text);
     if (blocked) return { ok: false, text: blocked };
     return { ok: true, text };
