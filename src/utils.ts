@@ -5,9 +5,11 @@ import {
   FETCH_TIMEOUT_MS,
   MAX_CONTENT_LENGTH,
   MAX_PAGE_BYTES,
+  MAX_QUERY_LENGTH,
   MAX_REDIRECTS,
   MAX_RESEARCH_LENGTH,
   MAX_ROBOTS_BYTES,
+  MAX_URL_QUERY_LENGTH,
   MIN_PAGE_TEXT,
   RESEARCH_FETCH_COUNT,
   RESEARCH_FETCH_COUNT_MAX,
@@ -406,6 +408,9 @@ function paced<T>(fn: () => Promise<T>): Promise<T> {
 const blocked = (): SearchResults => ({ text: BLOCKED_TEXT, urls: [], items: [], blocked: true });
 
 export async function webSearch(query: string): Promise<SearchResults> {
+  if (query.trim().length > MAX_QUERY_LENGTH) {
+    return failed(`Search not sent: a query is limited to ${MAX_QUERY_LENGTH} characters, and this one has ${query.trim().length}. Search for the key words instead.`);
+  }
   const key = query.trim().toLowerCase();
   const cached = searchState.cache.get(key);
   if (cached && Date.now() - cached.at < SEARCH_PACING.cacheMs) return cached.result;
@@ -758,6 +763,12 @@ export async function readPage(url: string): Promise<PageResult> {
 }
 
 export async function fetchPage(url: string): Promise<string> {
+  // The model picks this URL, so a long query string may be data on its way out (OWASP LLM02).
+  let query = "";
+  try { query = new URL(url).search.slice(1); } catch { /* readPage says why */ }
+  if (query.length > MAX_URL_QUERY_LENGTH) {
+    return `Page not fetched: its query string is ${query.length} characters long, more than the ${MAX_URL_QUERY_LENGTH} allowed, and that is how data gets carried out in a URL. Fetch the address without it, or use the search snippet.`;
+  }
   const page = await readPage(url);
   return page.ok ? truncate(page.text) : page.text;
 }
