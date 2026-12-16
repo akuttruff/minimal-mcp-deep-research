@@ -2,7 +2,7 @@
 
 An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server in TypeScript that gives local LLMs real web research: it searches, reads the most relevant pages, and hands the model enough material to synthesize an answer rather than guess from a few snippets. Built for [LM Studio](https://lmstudio.ai), with [OWASP's Top 10 for LLM applications](https://owasp.org/www-project-top-10-for-large-language-model-applications/) as a first priority.
 
-**It keeps to the terms of every service it uses.** Searches go only through official search APIs, the [Brave Search API](https://brave.com/search/api/) or [Tavily](https://tavily.com), with your own key. Nothing scrapes a search engine's result pages, and nothing crawls: the only pages read are ones a search returned or the model asked for by URL, and only where the site's `robots.txt` allows. Every request says which tool is asking and who runs it. See [Terms of service](#terms-of-service).
+**It keeps to the terms of every service it uses.** Searches go only through official search APIs: the [Brave Search API](https://brave.com/search/api/) or [Tavily](https://tavily.com) with your own key, and [Wikipedia's own APIs](https://www.mediawiki.org/wiki/API:Main_page), which need no key and are used one request at a time, as [Wikimedia's etiquette](https://www.mediawiki.org/wiki/API:Etiquette) asks. Nothing scrapes a search engine's result pages, and nothing crawls: the only pages read are ones a search returned or the model asked for by URL, and only where the site's `robots.txt` allows. Every request says which tool is asking and who runs it. See [Terms of service](#terms-of-service).
 
 ## Tools
 
