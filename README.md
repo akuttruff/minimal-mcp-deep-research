@@ -2,6 +2,14 @@
 
 An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server in TypeScript that gives local LLMs real web research: it searches, reads the most relevant pages, and hands the model enough material to synthesize an answer rather than guess from a few snippets. Built for [LM Studio](https://lmstudio.ai), with [OWASP's Top 10 for LLM applications](https://owasp.org/www-project-top-10-for-large-language-model-applications/) as a first priority.
 
+<p align="center">
+  <img src="docs/research-tools.webp" width="360" alt="A research call in LM Chat sends three queries about heat pumps in cold climates at once, and the pages come back marked as data, not instructions">
+  &nbsp;
+  <img src="docs/research-reply.webp" width="360" alt="The model's answer from that research, citing a 2024 national-lab study in Joule and an ACEEE report on heat pump savings">
+</p>
+
+Asked in [LM Chat](https://github.com/akuttruff/lm-chat) whether heat pumps save money over a gas furnace in a cold climate, the model sends three queries in one `research` call (left) and answers from the pages it read, citing its sources (right).
+
 **It keeps to the terms of every service it uses.** Searches go only through official search APIs: the [Brave Search API](https://brave.com/search/api/) or [Tavily](https://tavily.com) with your own key, and [Wikipedia's own APIs](https://www.mediawiki.org/wiki/API:Main_page), which need no key and are used one request at a time, as [Wikimedia's etiquette](https://www.mediawiki.org/wiki/API:Etiquette) asks. Nothing scrapes a search engine's result pages, and nothing crawls: the only pages read are ones a search returned or the model asked for by URL, and only where the site's `robots.txt` allows. Every request says which tool is asking and who runs it. See [Terms of service](#terms-of-service).
 
 ## Tools
