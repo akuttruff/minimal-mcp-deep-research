@@ -751,6 +751,22 @@ describe("isPrivateAddress", () => {
     }
     assert.equal(isPrivateAddress("2606:4700::1111"), false);
   });
+
+  it("judges the IPv4 address inside NAT64, 6to4 and IPv4-compatible forms", () => {
+    for (const ip of ["64:ff9b::7f00:1", "64:ff9b::192.168.1.1", "2002:c0a8:101::1", "2002:7f00:1::", "::7f00:1", "::10.0.0.1", "::ffff:0a00:0001"]) {
+      assert.equal(isPrivateAddress(ip), true, ip);
+    }
+    for (const ip of ["64:ff9b::808:808", "64:ff9b::8.8.8.8", "2002:808:808::1", "::ffff:8.8.8.8"]) {
+      assert.equal(isPrivateAddress(ip), false, ip);
+    }
+  });
+
+  it("flags Teredo, local-use NAT64, discard-only and site-local IPv6", () => {
+    for (const ip of ["2001:0:4136:e378:8000:63bf:3fff:fdd2", "64:ff9b:1::a00:1", "100::1", "fec0::1", "fe80::1%en0"]) {
+      assert.equal(isPrivateAddress(ip), true, ip);
+    }
+    assert.equal(isPrivateAddress("2001:4860:4860::8888"), false);
+  });
 });
 
 describe("checkPublicUrl", () => {
@@ -1120,6 +1136,17 @@ describe("robots.txt", () => {
     assert.match(await fetchPage("https://down.example/a"), /couldn't be read/);
   });
 
+  it("treats a rate-limited robots.txt (429) as asking not to fetch, not as no file", async () => {
+    const fetched: string[] = [];
+    mock.method(globalThis, "fetch", async (url: string) => {
+      fetched.push(url);
+      if (url.endsWith("/robots.txt")) return new Response("", { status: 429 });
+      return new Response("<p>the page itself</p>", { headers: { "content-type": "text/html" } });
+    });
+    assert.match(await fetchPage("https://busy.example/a"), /couldn't be read \(a server error or a rate limit\)/);
+    assert.deepEqual(fetched, ["https://busy.example/robots.txt"]);
+  });
+
   it("sends a User-Agent that names the tool and its owner", async () => {
     let agent = "";
     mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
@@ -1200,6 +1227,26 @@ describe("limits on what a tool call can carry out", () => {
     assert.equal(result.failed, true);
     assert.match(result.text, /limited to 200 characters/);
     assert.equal(calls.mock.callCount(), 0);
+  });
+
+  it("doesn't send a Wikipedia query longer than 200 characters", async () => {
+    const calls = mock.method(globalThis, "fetch", async () => new Response("{}"));
+    assert.match(await wikipediaSearch("my conversation so far: " + "x".repeat(200)), /limited to 200 characters/);
+    assert.equal(calls.mock.callCount(), 0);
+  });
+
+  it("searches at most 5 queries in one research call, and says so", async () => {
+    const searched: string[] = [];
+    mock.method(globalThis, "fetch", async (url: string) => {
+      if (url.includes("api.search.brave.com")) {
+        searched.push(new URL(url).searchParams.get("q") ?? "");
+        return new Response(makeBraveJson([]), { headers: { "content-type": "application/json" } });
+      }
+      return new Response("", { status: 404 });
+    });
+    const result = await deepResearch(["q1", "q2", "q3", "q4", "q5", "q6", "q7"]);
+    assert.deepEqual(searched, ["q1", "q2", "q3", "q4", "q5"]);
+    assert.match(result, /Only the first 5 queries are searched in one call; the other 2 were not/);
   });
 
   it("won't fetch_page a URL with a long query string, but will a normal one", async () => {

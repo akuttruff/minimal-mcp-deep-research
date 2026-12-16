@@ -27,6 +27,8 @@ export const MAX_URL_QUERY_LENGTH = 256;
 // Research
 export const RESEARCH_FETCH_COUNT = 3;
 export const RESEARCH_FETCH_COUNT_MAX = 10;
+/** Most queries one research call searches: each costs a search, so a long list would spend the API's quota. */
+export const RESEARCH_QUERIES_MAX = 5;
 /** Search results listed per query in a research report (after de-duplication). */
 export const RESEARCH_SNIPPETS_PER_QUERY = 6;
 /** Pages with less readable text than this are skipped in favour of the next result. */
@@ -76,7 +78,8 @@ export const TOOLS = [
         queries: {
           type: "array",
           items: { type: "string", maxLength: MAX_QUERY_LENGTH },
-          description: "Multiple search queries approaching the topic from different angles for thorough research.",
+          maxItems: RESEARCH_QUERIES_MAX,
+          description: `Multiple search queries (at most ${RESEARCH_QUERIES_MAX}) approaching the topic from different angles for thorough research.`,
         },
         fetch_count: {
           type: "number",
@@ -123,10 +126,11 @@ export const TOOLS = [
         query: {
           type: "string",
           description: "Search query",
+          maxLength: MAX_QUERY_LENGTH,
         },
         queries: {
           type: "array",
-          items: { type: "string" },
+          items: { type: "string", maxLength: MAX_QUERY_LENGTH },
           description: "Alternative to query — if provided, the first query is used.",
         },
       },

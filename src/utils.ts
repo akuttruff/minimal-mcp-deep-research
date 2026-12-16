@@ -17,6 +17,7 @@ import {
   MIN_PAGE_TEXT,
   RESEARCH_FETCH_COUNT,
   RESEARCH_FETCH_COUNT_MAX,
+  RESEARCH_QUERIES_MAX,
   RESEARCH_SNIPPETS_PER_QUERY,
   SEARCH_RESULTS_LIMIT,
   TAVILY_SEARCH_URL,
@@ -222,23 +223,43 @@ export function isPrivateAddress(ip: string): boolean {
       (a === 198 && (b === 18 || b === 19));
   }
   if (version === 6) {
-    const lower = ip.toLowerCase();
-    if (lower === "::" || lower === "::1") return true;
-    // IPv4-mapped, in either the dotted or the hex form the URL parser produces
-    const dotted = lower.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-    if (dotted) return isPrivateAddress(dotted[1]!);
-    const hex = lower.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-    if (hex) {
-      const hi = parseInt(hex[1]!, 16);
-      const lo = parseInt(hex[2]!, 16);
-      return isPrivateAddress(`${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`);
-    }
-    const first = parseInt(lower.split(":")[0] || "0", 16);
-    return (first & 0xfe00) === 0xfc00 || // unique local
+    const h = ipv6Groups(ip);
+    const v4 = (hi: number, lo: number): string => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+    const zeros = (from: number, to: number): boolean => h.slice(from, to).every((g) => g === 0);
+    // Forms that carry an IPv4 address, which is what's really reached: judge that.
+    // IPv4-compatible ::a.b.c.d (which also covers :: and ::1, as 0.0.0.0 and 0.0.0.1)
+    if (zeros(0, 6)) return isPrivateAddress(v4(h[6]!, h[7]!));
+    // IPv4-mapped ::ffff:a.b.c.d
+    if (zeros(0, 5) && h[5] === 0xffff) return isPrivateAddress(v4(h[6]!, h[7]!));
+    // NAT64 well-known prefix 64:ff9b::/96 (RFC 6052)
+    if (h[0] === 0x64 && h[1] === 0xff9b && zeros(2, 6)) return isPrivateAddress(v4(h[6]!, h[7]!));
+    // 6to4 2002:aabb:ccdd::/48 (RFC 3056)
+    if (h[0] === 0x2002) return isPrivateAddress(v4(h[1]!, h[2]!));
+    const first = h[0]!;
+    return (first === 0x64 && h[1] === 0xff9b && h[2] === 1) || // local-use NAT64 64:ff9b:1::/48 (RFC 8215)
+      (first === 0x2001 && h[1] === 0) || // Teredo 2001::/32: the IPv4 address inside is obscured, so refused
+      (first === 0x100 && zeros(1, 4)) || // discard-only 100::/64
+      (first & 0xfe00) === 0xfc00 || // unique local
       (first & 0xffc0) === 0xfe80 || // link-local
+      (first & 0xffc0) === 0xfec0 || // site-local (deprecated, still routed on some networks)
       (first & 0xff00) === 0xff00; // multicast
   }
   return false;
+}
+
+/** An IPv6 address as its eight 16-bit groups, "::" expanded and a trailing dotted IPv4 part converted. */
+function ipv6Groups(ip: string): number[] {
+  let text = ip.toLowerCase().replace(/%.*$/, ""); // drop a zone id (fe80::1%en0)
+  const dotted = /(\d+)\.(\d+)\.(\d+)\.(\d+)$/.exec(text);
+  if (dotted) {
+    const [a, b, c, d] = dotted.slice(1).map(Number) as [number, number, number, number];
+    text = text.slice(0, dotted.index) + `${((a << 8) | b).toString(16)}:${((c << 8) | d).toString(16)}`;
+  }
+  const [head = "", tail] = text.split("::");
+  const parse = (part: string): number[] => (part ? part.split(":").map((g) => parseInt(g, 16)) : []);
+  const left = parse(head);
+  const right = tail === undefined ? [] : parse(tail);
+  return [...left, ...Array<number>(8 - left.length - right.length).fill(0), ...right];
 }
 
 /** The public addresses this URL's host resolves to, or why it may not be fetched. */
@@ -468,10 +489,17 @@ function paced<T>(fn: () => Promise<T>): Promise<T> {
 
 const blocked = (): SearchResults => ({ text: BLOCKED_TEXT, urls: [], items: [], blocked: true });
 
+/** Why this query isn't sent, or null. A long query is how a conversation would be carried out to a search service (OWASP LLM02). */
+function queryTooLong(query: string): string | null {
+  const length = query.trim().length;
+  return length > MAX_QUERY_LENGTH
+    ? `Search not sent: a query is limited to ${MAX_QUERY_LENGTH} characters, and this one has ${length}. Search for the key words instead.`
+    : null;
+}
+
 export async function webSearch(query: string): Promise<SearchResults> {
-  if (query.trim().length > MAX_QUERY_LENGTH) {
-    return failed(`Search not sent: a query is limited to ${MAX_QUERY_LENGTH} characters, and this one has ${query.trim().length}. Search for the key words instead.`);
-  }
+  const tooLong = queryTooLong(query);
+  if (tooLong) return failed(tooLong);
   const key = query.trim().toLowerCase();
   const cached = searchState.cache.get(key);
   if (cached && Date.now() - cached.at < SEARCH_PACING.cacheMs) return cached.result;
@@ -617,6 +645,8 @@ interface WikipediaSummaryResponse {
 }
 
 export async function wikipediaSearch(query: string): Promise<string> {
+  const tooLong = queryTooLong(query);
+  if (tooLong) return tooLong;
   const searchUrl =
     `${WIKIPEDIA_SEARCH_URL}?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&srlimit=5&origin=*`;
 
@@ -781,7 +811,8 @@ async function robotsFor(origin: string): Promise<RobotsRule[] | null> {
     const response = await safeFetch(`${origin}/robots.txt`);
     if (typeof response === "string") rules = [];
     else if (response.ok) rules = parseRobots(await readCapped(response, MAX_ROBOTS_BYTES));
-    else rules = response.status >= 500 ? null : [];
+    // 429 is the site asking us to slow down, not saying there's no file: treated like a server error, as Google does.
+    else rules = response.status >= 500 || response.status === 429 ? null : [];
   } catch {
     // Unreachable (refused, timed out): the page fetch that follows reports why. Not remembered.
     return [];
@@ -800,7 +831,7 @@ export async function readPage(url: string): Promise<PageResult> {
         return {
           ok: false,
           text: rules === null
-            ? "Page not fetched: the site's robots.txt couldn't be read (a server error), so it is treated as asking tools not to fetch."
+            ? "Page not fetched: the site's robots.txt couldn't be read (a server error or a rate limit), so it is treated as asking tools not to fetch."
             : "Page not fetched: the site's robots.txt asks tools like this one not to fetch it. Use the search snippet, or another source.",
         };
       }
@@ -955,10 +986,17 @@ export async function deepResearch(queries: string[], fetchCount?: number): Prom
   const normalizedFetchCount = Number.isFinite(fetchCount) ? Math.floor(fetchCount!) : RESEARCH_FETCH_COUNT;
   const resolvedFetchCount = Math.min(Math.max(1, normalizedFetchCount), RESEARCH_FETCH_COUNT_MAX);
 
+  // Each query costs a search, so a long list is cut short (OWASP LLM10), and the model told.
+  const dropped = queries.slice(RESEARCH_QUERIES_MAX);
+  queries = queries.slice(0, RESEARCH_QUERIES_MAX);
+
   // The searches go out one at a time (see SEARCH_PACING).
   const searchResults = await Promise.all(queries.map((q) => webSearch(q)));
 
   const sections: string[] = [];
+  if (dropped.length) {
+    sections.push(`## Queries not searched\n\nOnly the first ${RESEARCH_QUERIES_MAX} queries are searched in one call; the other ${dropped.length} were not. Call research again for them if they're needed.`);
+  }
 
   // Blocked: said first and plainly, so the model doesn't read the empty
   // sections below as the web having nothing on the topic.
