@@ -644,6 +644,31 @@ interface WikipediaSummaryResponse {
   content_urls?: { desktop?: { page?: string } };
 }
 
+/**
+ * Wikimedia's API etiquette (https://www.mediawiki.org/wiki/API:Etiquette)
+ * asks clients to make requests in series, never more than one at a time.
+ * Every Wikipedia request goes through this queue, across concurrent
+ * wikipedia_search calls too, and its body is read before the next starts.
+ */
+const wikipediaQueue = { chain: Promise.resolve() as Promise<unknown> };
+
+/** GET a Wikipedia API URL, waiting for any request before it: its JSON, or the HTTP status when not ok. */
+function wikipediaGet<T>(url: string): Promise<T | number> {
+  const run = wikipediaQueue.chain.then(async () => {
+    const response = await fetch(url, {
+      headers: { "User-Agent": USER_AGENT },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      return response.status;
+    }
+    return (await response.json()) as T;
+  });
+  wikipediaQueue.chain = run.catch(() => undefined);
+  return run;
+}
+
 export async function wikipediaSearch(query: string): Promise<string> {
   const tooLong = queryTooLong(query);
   if (tooLong) return tooLong;
@@ -652,15 +677,11 @@ export async function wikipediaSearch(query: string): Promise<string> {
 
   let results: WikipediaSearchResult[];
   try {
-    const searchResponse = await fetch(searchUrl, {
-      headers: { "User-Agent": USER_AGENT },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-    });
-    if (!searchResponse.ok) {
-      return `Wikipedia search failed with status ${searchResponse.status}`;
+    const searched = await wikipediaGet<WikipediaSearchResponse>(searchUrl);
+    if (typeof searched === "number") {
+      return `Wikipedia search failed with status ${searched}`;
     }
-    const searchData = (await searchResponse.json()) as WikipediaSearchResponse;
-    results = searchData.query?.search ?? [];
+    results = searched.query?.search ?? [];
   } catch (error) {
     if (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) {
       return `Wikipedia search request timed out after ${FETCH_TIMEOUT_MS / 1_000} seconds.`;
@@ -672,25 +693,20 @@ export async function wikipediaSearch(query: string): Promise<string> {
     return "No Wikipedia articles found for this query.";
   }
 
-  const summaries = await Promise.all(
-    results.map(async ({ title }) => {
-      try {
-        const summaryUrl = `${WIKIPEDIA_SUMMARY_URL}/${encodeURIComponent(title)}`;
-        const summaryResponse = await fetch(summaryUrl, {
-          headers: { "User-Agent": USER_AGENT },
-          signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-        });
-        if (!summaryResponse.ok) return null;
-        const summary = (await summaryResponse.json()) as WikipediaSummaryResponse;
-        const pageUrl = summary.content_urls?.desktop?.page ?? `https://en.wikipedia.org/wiki/${encodeURIComponent(title)}`;
-        return `### [${summary.title}](${pageUrl})\n\n${summary.extract}`;
-      } catch {
-        return null;
-      }
-    })
-  );
+  // One after another, not all at once: see wikipediaGet.
+  const summaries: string[] = [];
+  for (const { title } of results) {
+    try {
+      const summary = await wikipediaGet<WikipediaSummaryResponse>(`${WIKIPEDIA_SUMMARY_URL}/${encodeURIComponent(title)}`);
+      if (typeof summary === "number") continue;
+      const pageUrl = summary.content_urls?.desktop?.page ?? `https://en.wikipedia.org/wiki/${encodeURIComponent(title)}`;
+      summaries.push(`### [${summary.title}](${pageUrl})\n\n${summary.extract}`);
+    } catch {
+      // A summary that can't be fetched is left out; the others still help.
+    }
+  }
 
-  const output = summaries.filter(Boolean).join("\n\n---\n\n");
+  const output = summaries.join("\n\n---\n\n");
   return truncate(output || "No Wikipedia summaries could be retrieved.");
 }
 

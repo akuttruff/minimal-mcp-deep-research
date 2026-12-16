@@ -728,6 +728,37 @@ describe("wikipediaSearch", () => {
     const result = await wikipediaSearch("articles");
     assert.ok(result.includes("---"));
   });
+
+  it("sends Wikipedia one request at a time, even across concurrent searches (API etiquette)", async () => {
+    let inFlight = 0;
+    let most = 0;
+    let requests = 0;
+    mock.method(globalThis, "fetch", async (url: string) => {
+      requests++;
+      most = Math.max(most, ++inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight--;
+      return String(url).includes("api.php")
+        ? makeSearchResponse(["Article A", "Article B", "Article C"])
+        : makeSummaryResponse("Article");
+    });
+    const [first, second] = await Promise.all([wikipediaSearch("one"), wikipediaSearch("two")]);
+    assert.equal(most, 1);
+    assert.equal(requests, 8); // a search and 3 summaries, twice
+    assert.match(first, /Extract for Article/);
+    assert.match(second, /Extract for Article/);
+  });
+
+  it("keeps going after a request fails, without holding up the next search", async () => {
+    let calls = 0;
+    mock.method(globalThis, "fetch", async (url: string) => {
+      calls++;
+      if (calls === 2) throw new Error("connection reset");
+      return String(url).includes("api.php") ? makeSearchResponse(["Article A", "Article B"]) : makeSummaryResponse("Article B");
+    });
+    assert.match(await wikipediaSearch("first"), /Article B/);
+    assert.match(await wikipediaSearch("second"), /Article B/);
+  });
 });
 
 // --- Network safety ---
