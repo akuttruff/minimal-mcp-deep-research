@@ -2,17 +2,17 @@
 
 An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server in TypeScript that gives local LLMs real web research: it searches, reads the most relevant pages, and hands the model enough material to synthesize an answer rather than guess from a few snippets. Built for [LM Studio](https://lmstudio.ai), with [OWASP's Top 10 for LLM applications](https://owasp.org/www-project-top-10-for-large-language-model-applications/) as a first priority.
 
-**It keeps to the terms of every service it uses.** Searches go only through official search APIs, the [Brave Search API](https://brave.com/search/api/) or [Tavily](https://tavily.com), with your own key. Nothing scrapes a search engine's result pages. Pages are read only where the site's `robots.txt` allows, and every request says which tool is asking and who runs it. See [Terms of service](#terms-of-service).
+**It keeps to the terms of every service it uses.** Searches go only through official search APIs, the [Brave Search API](https://brave.com/search/api/) or [Tavily](https://tavily.com), with your own key. Nothing scrapes a search engine's result pages, and nothing crawls: the only pages read are ones a search returned or the model asked for by URL, and only where the site's `robots.txt` allows. Every request says which tool is asking and who runs it. See [Terms of service](#terms-of-service).
 
 ## Tools
 
-**`research`**: the default for any question that needs investigating. It takes several search queries that approach the topic from different angles, searches each one, and reads the top pages, taking each query's best result in turn so every angle is covered. Pages are read in parallel. Bot walls, error pages and near-empty pages are skipped in favor of the next result, and long pages are cut down to the passages that best match the queries rather than just their opening. It returns the search snippets grouped by query, the selected passages organized by source, and any sources it skipped. An optional `fetch_count` (1–10, default 3) trades depth for breadth. Output is capped at 50,000 characters.
+**`research`**: the default for any question that needs investigating. It takes several search queries (`queries`) that approach the topic from different angles, or a single `query`, searches each one, and reads the top pages, taking each query's best result in turn so every angle is covered. Pages are read in parallel. Pages that can't be used are skipped in favor of the next result: ones `robots.txt` disallows, error pages, bot walls, pages built entirely by JavaScript, non-text files and near-empty pages. Long pages are cut down to the passages that best match the queries rather than just their opening. It returns up to 6 search snippets per query (each result listed once), the selected passages organized by source, and the sources it skipped, with the reason. An optional `fetch_count` (1–10, default 3) trades depth for breadth. Output is capped at 50,000 characters.
 
 **`web_search`**: up to 10 result titles, URLs and snippets, without reading the pages. Useful for surveying results before choosing what to read. The result ends with the [source](#search-sources) that answered.
 
-**`wikipedia_search`**: summaries of the top matching Wikipedia articles, with links. Best for encyclopedic facts: definitions, people, places, historical events, concepts. Needs no API key.
+**`wikipedia_search`**: summaries of the top 5 matching English Wikipedia articles, with links. Best for encyclopedic facts: definitions, people, places, historical events, concepts. Needs no API key.
 
-**`fetch_page`**: the text of one public URL, with HTML stripped, capped at 10,000 characters and a 10-second timeout. Local and private network addresses are refused (see [Security](#llm06--excessive-agency-medium)), and so are pages the site's `robots.txt` disallows.
+**`fetch_page`**: the text of one public URL, converted from HTML to markdown, capped at 10,000 characters and a 10-second timeout. Refused: local and private network addresses (see [LLM06](#llm06--excessive-agency-medium)), pages the site's `robots.txt` disallows, and URLs whose query string is over 256 characters (see [LLM02](#llm02--sensitive-information-disclosure-medium)).
 
 **`current_datetime`**: the current date and time. Models are told to call it for anything time-sensitive ("latest", "this year", recent events). No network request.
 
@@ -21,7 +21,7 @@ An [MCP (Model Context Protocol)](https://modelcontextprotocol.io) server in Typ
 - Node.js (developed and tested with Node 24) and an MCP client such as LM Studio 0.3.17 or newer.
 - A [Brave Search API](https://brave.com/search/api/) key or a [Tavily](https://tavily.com) key, for `research` and `web_search`. Without one they say that no search source is set up; `wikipedia_search`, `fetch_page` and `current_datetime` still work.
 
-One runtime dependency: `@modelcontextprotocol/sdk`. Brave, Tavily and Wikipedia are reached with the built-in `fetch`.
+One runtime dependency: `@modelcontextprotocol/sdk`. Brave, Tavily and Wikipedia are reached with Node's built-in `fetch`. Web pages and `robots.txt` files are read with the built-in `node:http` and `node:https` instead, so the connection can be held to an address that has been checked (see [LLM06](#llm06--excessive-agency-medium)).
 
 ## Setup
 
@@ -82,12 +82,15 @@ What the server does to stay within the terms of the services it reaches:
 
 - **Official search APIs only.** Brave and Tavily are called through the APIs they offer for this, under your key. Earlier versions also scraped DuckDuckGo's HTML results page and could use a SearXNG instance (which scrapes Google, Bing, Brave and DuckDuckGo); both were removed, because search engines don't allow automated use of their result pages.
 - **Brave's limits on results.** Brave's terms allow only transient storage of results: the only copy kept is the 10-minute in-memory cache (below), gone when the server stops. They also bar using results to train or evaluate AI models; this server only passes them to the model as context for an answer.
-- **robots.txt.** Before reading a page, `fetch_page` and `research` read the site's `robots.txt` ([RFC 9309](https://www.rfc-editor.org/rfc/rfc9309)) and skip a page it disallows, telling the model so. Rules for `minimal-mcp-deep-research` apply if a site names it, else the `*` rules. No `robots.txt` (a 4xx) allows everything; a server error (5xx) allows nothing. Each site's file is remembered for an hour.
-- **A User-Agent that says who's asking.** Every request sends `minimal-mcp-deep-research/1.0 (https://github.com/akuttruff)`, as [Wikimedia's User-Agent policy](https://meta.wikimedia.org/wiki/User-Agent_policy) asks. Change `USER_AGENT` in `src/constants.ts` to your own contact if you run your own copy.
-- **Wikipedia through its own APIs.** `wikipedia_search` uses Wikipedia's search and page-summary APIs.
-- **Polite pacing.** Searches go out one at a time, and a source that refuses is left alone for 10 minutes.
+- **No crawling.** The server never follows links it finds on a page. `research` reads only pages its searches returned, at most 10 per call; `fetch_page` reads only the URL the model gave it.
+- **robots.txt.** Before reading a page, `fetch_page` and `research` read the site's `robots.txt` ([RFC 9309](https://www.rfc-editor.org/rfc/rfc9309)) and skip a page it disallows, telling the model so. Rules for `minimal-mcp-deep-research` apply if a site names it, else the `*` rules. No `robots.txt` (a 4xx) allows everything; a server error (5xx) allows nothing. If the file can't be reached at all (a timeout or a refused connection), the page is tried anyway, and the result is usually the same failure. Each site's file is remembered for an hour. `Crawl-delay` isn't read: it isn't part of RFC 9309, and a server that reads a handful of pages on request doesn't crawl.
+- **A User-Agent that says who's asking.** Every request sends `minimal-mcp-deep-research/1.0 (https://github.com/akuttruff)`, as [Wikimedia's User-Agent policy](https://meta.wikimedia.org/wiki/User-Agent_policy) asks. If you run your own copy, change `USER_AGENT` in `src/constants.ts` to your own contact, and change `ROBOTS_TOKEN` too if you rename the tool, so `robots.txt` rules for the name you send still apply.
+- **Wikipedia through its own APIs.** `wikipedia_search` uses Wikipedia's search and page-summary APIs: one search request, then the summaries of up to 5 articles, fetched together.
+- **Polite pacing.** Brave and Tavily searches go out one at a time, and a source that refuses is left alone for 10 minutes. See [Pacing, caching and refusals](#pacing-caching-and-refusals). Pages for one `research` call are read in parallel, so a site can get several requests at once when several results come from it.
 
 ## Pacing, caching and refusals
+
+These apply to Brave and Tavily searches. Wikipedia searches aren't paced or cached.
 
 - **One at a time.** Searches go out one after another, at least 1.5 seconds apart, even when `research` is given several queries. A `research` call takes a few seconds longer for it.
 - **Cache.** A query repeated within 10 minutes (ignoring case and surrounding spaces) is answered from memory. Failed and refused searches aren't cached.
@@ -101,7 +104,12 @@ The timings live in `SEARCH_PACING` in `src/utils.ts`.
 - **"Search unavailable: no search source is set up"**: neither `BRAVE_SEARCH_API_KEY` nor `TAVILY_API_KEY` is in the server's `env`.
 - **"Search unavailable: the search services are refusing searches for now"**: every source refused. Brave answers 429 at its rate limit and 402 when the credit is spent; check the balance in Brave's dashboard. The pause lifts after 10 minutes.
 - **"Brave refused the API key"** or **"Tavily refused the API key"**: check the key in `env`.
+- **"Search not sent: a query is limited to 200 characters"**: the model wrote a whole sentence or more as its query. See [LLM02](#llm02--sensitive-information-disclosure-medium).
 - **"Page not fetched: the site's robots.txt asks tools like this one not to fetch it"**: working as intended. The model can use the search snippet or another source.
+- **"Page not fetched: the site's robots.txt couldn't be read (a server error)"**: the site answered `robots.txt` with a 5xx, which RFC 9309 says to treat as "fetch nothing". The answer is remembered for an hour.
+- **"Page not fetched: its query string is … characters long"**: `fetch_page` refuses URLs with a query string over 256 characters. Fetch the address without the query string.
+- **"Refusing to fetch a local or private network address."**: working as intended, including for your own servers on a LAN or Tailscale. See [LLM06](#llm06--excessive-agency-medium).
+- **"Page unavailable: blocked by a bot check or access wall."**: the site served a challenge page ("Checking your browser…") instead of the page. The server doesn't try to get past these.
 - **"Page has no text without JavaScript"**: the site is an app built in the browser (React, Vue and the like), and its HTML is an empty shell until scripts run. This server doesn't run a browser, so it can't read such pages. A site can fix this for every reader, search engines included, by rendering its pages to HTML when it's built (prerendering).
 - **Every search and page fetch fails with `ERR_ACCESS_DENIED`**: the server runs under `--permission` on Node 25 or newer without `--allow-net`. Add it (see [Setup](#connect-to-lm-studio)).
 - **Changes don't take effect**: toggle `mcp/deep-research` off and on in LM Studio.
@@ -112,7 +120,7 @@ The timings live in `SEARCH_PACING` in `src/utils.ts`.
 npm test
 ```
 
-builds the server and runs the test suite, which makes no network requests. To try the real thing from the command line:
+builds the server and runs the test suite. Nothing in it leaves your machine: searches, DNS and pages are stubbed, and the tests of the connection code use a server on `127.0.0.1`. To try the real thing from the command line:
 
 ```bash
 echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"test","version":"1.0.0"}}}
@@ -158,7 +166,7 @@ Everything the model searches for or fetches leaves the machine, and it can carr
 **Mitigations:**
 - The only secrets are the search API keys. Each is read from the environment, sent only to its own API in a header, and never appears in a tool result or error message.
 - `fetch_page` only reaches the public internet (see LLM06), so a request can't be pointed at a service on your own network.
-- What a tool call can carry is limited. A search query is at most 200 characters (real queries are a few words; a long one is how a conversation would be sent out to the search API), and the limit is in the tools' input schemas so the model knows it. `fetch_page` refuses a URL whose query string is over 256 characters; the result pages `research` reads aren't limited this way, since a search service chose them, not the model.
+- What a tool call can carry is limited. A `research` or `web_search` query is at most 200 characters (real queries are a few words; a long one is how a conversation would be sent out to the search API), and the limit is in those tools' input schemas so the model knows it. `wikipedia_search` doesn't have this limit yet. `fetch_page` refuses a URL whose query string is over 256 characters; the result pages `research` reads aren't limited this way, since a search service chose them, not the model.
 - What remains is a human check: queries and URLs are visible in each tool call, so review them before approving, as you would an email the model wanted to send.
 - Brave or Tavily sees each search under your API key, Wikipedia sees `wikipedia_search` queries from your IP address, and every site the server reads sees a request from your IP address. Read each service's privacy terms before choosing one.
 
@@ -167,15 +175,15 @@ Everything the model searches for or fetches leaves the machine, and it can carr
 **Mitigations:**
 - One runtime dependency, `@modelcontextprotocol/sdk`, maintained by Anthropic.
 - The search APIs add no packages: they're called with the built-in `fetch`.
-- Run with `--permission` (see [Setup](#connect-to-lm-studio)), the server can't read your files, write anywhere or start programs, even if a dependency or the server itself were compromised. It still needs the network (`--allow-net` on Node 25 and newer), which the checks under LLM06 limit to the public internet.
+- Run with `--permission` (see [Setup](#connect-to-lm-studio)), and the server can't read your files, write anywhere or start programs, even if a dependency or the server itself were compromised. It still needs the network (`--allow-net` on Node 25 and newer), which the checks under LLM06 limit to the public internet.
 
 ### [LLM05 — Improper output handling](https://genai.owasp.org/llmrisk/llm052025-improper-output-handling/) (HIGH)
 
 Raw HTML returned to the model could be repeated back with script tags, malicious links or hidden content.
 
 **Mitigations:**
-- HTML is never returned to the model; everything is converted to markdown.
-- HTML entities are decoded, numeric (decimal and hex) and named.
+- A page's markup is never passed to the model; everything is converted to markdown. Text that only displays HTML (a code sample written with `&lt;` entities, say) comes through as text and so can look like tags. Treat tool output as untrusted if anything renders it.
+- HTML entities are decoded: numeric ones (decimal and hex) and the common named ones.
 - Whitespace is normalized, so layout tricks can't hide text.
 
 ### [LLM06 — Excessive agency](https://genai.owasp.org/llmrisk/llm062025-excessive-agency/) (MEDIUM)
@@ -184,7 +192,7 @@ A read-only fetch tool still has reach: injected content could steer the model i
 
 **Mitigations:**
 - All five tools are read-only, and each declares `readOnlyHint` (and `openWorldHint` where it reaches the web) so clients know.
-- Page fetches only reach the public internet. Loopback, private (RFC 1918), link-local, CGNAT (including Tailscale), multicast and IPv6 local addresses are refused, as are `localhost`, single-label hostnames and `.local`, `.internal`, `.lan` and `.home.arpa` names. Hostnames are resolved and every address checked, and redirects are followed by hand (up to 5) so each hop is checked too. The connection then goes to the address that passed the check, not to a second lookup, so a DNS server can't answer with a public address for the check and a local one for the connection (DNS rebinding). The hostname is still sent for TLS, so certificates are verified as usual.
+- Page and `robots.txt` fetches only reach the public internet, over `http` or `https`. Refused: loopback, private (RFC 1918), link-local, CGNAT (including Tailscale), `0.0.0.0/8`, `192.0.0.0/24`, `198.18.0.0/15`, multicast and everything above it, IPv6 loopback, unique-local, link-local and multicast addresses, and IPv4-mapped IPv6 forms of all of these. So are `localhost`, single-label hostnames, and names ending in `.localhost`, `.local`, `.internal`, `.lan`, `.intranet` or `.home.arpa`. Hostnames are resolved and every address checked, and redirects are followed by hand (up to 5) so each hop is checked too. The connection then goes to the address that passed the check, not to a second lookup, so a DNS server can't answer with a public address for the check and a local one for the connection (DNS rebinding). The hostname is still sent for TLS, so certificates are verified as usual.
 - The model can't choose the search source: the keys come only from the server's environment, and the URLs a search returns are fetched only through the public-internet check.
 - Tool descriptions are kept narrow, to discourage creative misuse.
 - LM Studio's chat window asks before each tool call unless you've set that tool to run without asking. Clients that run tools without asking (LM Studio's REST API with integrations enabled, or apps that start this server themselves) get no such check, which is why the network restrictions are enforced in the server itself.
@@ -204,11 +212,11 @@ The web is full of pages that are wrong, out of date or written to rank rather t
 `research` reads several pages per call, which uses more bandwidth, memory and context than a single fetch.
 
 **Mitigations:**
-- At most 2 MB of a page and 512 KB of a `robots.txt` are downloaded; past that the connection is dropped, so a huge or endless response can't fill memory. Every request also has a 10-second timeout.
+- At most 2 MB of a page and 512 KB of a `robots.txt` are read, counted after decompression; past that the connection is dropped, so a huge or endless response can't fill memory. Every request also has a 10-second timeout.
 - Only `text/*` and `application/json` pages are read; binary downloads are refused.
 - What the model sees of a page is capped at 10,000 characters, and `wikipedia_search` output likewise.
 - `research` reads 3 pages by default and at most 10 (`RESEARCH_FETCH_COUNT_MAX`), whatever it's asked for, and tries at most `2 × fetch_count + 2` pages when some are skipped. Its output is capped at 50,000 characters (`MAX_RESEARCH_LENGTH`), shared by the pages it reads, each trimmed to its most relevant passages.
-- Searches are serialized and spaced at least 1.5 seconds apart, repeats within 10 minutes come from the cache, and a refusing source is paused for 10 minutes, so a model retrying in a loop can't spend an API's quota quickly.
+- Searches are serialized and spaced at least 1.5 seconds apart, repeats within 10 minutes come from the cache, and a refusing source is paused for 10 minutes, so a model retrying in a loop can't spend an API's quota quickly. The number of queries in one `research` call isn't capped, though, and each one costs a search.
 - Each search returns at most 10 results, and each snippet is cut to 400 characters.
 
 ### Not applicable
